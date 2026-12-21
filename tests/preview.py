@@ -5,7 +5,7 @@ from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont
 import random, math
 root=Path(__file__).resolve().parents[1]
-art=root/'scripts/vicehud'
+art=root/'scripts/bettervitals'
 fontpath='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
 def render(values,base,pulse=None,splits=(1,1,1),ghosts=(None,None,None),flashes=(0,0,0),events=(None,None,None)):
     # A varied backdrop demonstrates transparency rather than faking a game screenshot.
@@ -60,9 +60,9 @@ bold=ImageFont.truetype(fontpath,22)
 def draw():
     out=Image.new("RGB",(1244,280),"#171c23")
     d=ImageDraw.Draw(out)
-    d.text((20,12),"Jeu — GTA VI Better Vitals 1.2",font=bold,fill="#e1e9e5")
+    d.text((20,12),"Gameplay — GTA VI Better Vitals 1.3",font=bold,fill="#e1e9e5")
     out.paste(render([.85,1,.75],(49,62,54),splits=(1,.72,1)),(20,45))
-    d.text((20,148),"Menu détecté — affichage et alerte sonore désactivés",font=bold,fill="#e1e9e5")
+    d.text((20,148),"Menu detected — HUD and sound disabled",font=bold,fill="#e1e9e5")
     d.rectangle((20,180,1223,263),fill="#30343e")
     return out
-draw().save(root.parent/'GTA-VI-Better-Vitals-1.2-preview.png')
+draw().save(root.parent/'GTA-VI-Better-Vitals-1.3-preview.png')

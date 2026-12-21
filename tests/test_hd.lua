@@ -1,4 +1,4 @@
-local input = arg[1] or "scripts/vicehud/main.lua"
+local input = arg[1] or "scripts/bettervitals/main.lua"
 local now, frame, keys, rects, labels, saved = 0, nil, {}, {}, {}, {}
 local images, textures, serial = {}, {}, 0
 local ped, health, stamina, focus, dead, available = 11, 80, 60, 13, false, true
@@ -13,7 +13,7 @@ vh = {
  texture=function(path)
   -- Real 0.18 API forbids any nested directory or path separator.
   assert(path:match("^[%w_.-]+$") and not path:find("..",1,true),"not a plain filename")
-  local f=assert(io.open("scripts/vicehud/"..path,"rb"))
+  local f=assert(io.open("scripts/bettervitals/"..path,"rb"))
   assert(f:read(8)=="\137PNG\r\n\26\n"); f:close()
   local id=serial; serial=serial+1; textures[id]=path; return id
  end,
@@ -56,10 +56,11 @@ vh = {
  store={get=function(k) return saved[k] end,set=function(k,v) saved[k]=v end},
  hotkey=function(k,f) keys[k]=f end, on_frame=function(f) frame=f end,
  ticks=function() return now end, game_time=function() return game end,
- on=function(event,fn) events[event]=fn end, notify=function(s) log[#log+1]=s end, log=function(s) log[#log+1]=s end
+ on=function(event,fn) events[event]=fn end, notify=function(s) error("Unexpected popup: "..s) end, log=function(s) log[#log+1]=s end
 }
+saved["focus-111"]=13
 dofile(input)
-assert(keys.F11 and not keys.F9,"F11 detector, F9 free for FPS counter")
+assert(keys.PAGEUP and next(keys)=="PAGEUP" and next(keys,"PAGEUP")==nil,"Page Up only")
 local function advance(ms) now=now+ms; if not paused then game=game+ms end; rects={}; images={}; labels={}; frame(); return images end
 local function getImage(path)
  for _,r in ipairs(images) do if textures[r[1]]==path then return r end end
@@ -97,10 +98,10 @@ local function assertLayout()
 end
 assert(#advance(0)==0)
 advance(1600); assertLayout()
-keys.PAGEDOWN(); assert(saved["focus-111"]==13)
+assert(saved["focus-111"]==13)
 assert(serial==32)
-assert(getImage("focus_icon.png")[6]==0.42)
-assert(table.concat(log," "):find("32 textures HD chargees",1,true))
+assert(getImage("focus_icon.png")[6]==1)
+assert(table.concat(log," "):find("32 HD textures loaded",1,true))
 local function fillWidth(name)
  name=name or "stamina"
  local width=0
@@ -457,14 +458,6 @@ advance(80); assert(getImage("panel.png")[6]>p1 and getImage("panel.png")[6]<1)
 advance(80); assert(getImage("panel.png")[6]==1)
 advance(200); assert(getImage("panel.png")[6]==1)
 print("PASS REAPPEAR: whole HUD fade, immediate hide, no geometry change, restart")
--- Regression check: the expensive path is removed, even when the API
--- exists. Run 600 simulated game frames with the trap armed.
-local memory_calls=0
-vh.game_base=function() memory_calls=memory_calls+1; return 0x140000000 end
-vh.mem_read=function() memory_calls=memory_calls+1; return nil end
-for i=1,600 do advance(16); assertLayout() end
-assert(memory_calls==0,"game memory scanner must never run")
-print("PASS PERF: 600 frames, zero memory/Base API calls")
 -- Model the actual VODKA b99f876b UI state. The old clock and camera
 -- heuristics deliberately continue reporting gameplay in menus.
 local base,mgr,entries,vt,modal=0x140000000,0x200000000,0x200001000,0x200002000,0x200003000
@@ -501,11 +494,10 @@ vh.mem_read=function(addr,size)
 end
 local key
 vh.key_pressed=function(k) if k==key then key=nil; return true end return false end
-keys.F11()
 local function frames(n) for i=1,n do advance(65) end end
 frames(48); assertLayout(); assert(bases==1)
 assert(reads<=48)
-assert(table.concat(log," "):find("radar visible confirme",1,true))
+assert(table.concat(log," "):find("radar confirmed visible",1,true))
 interactionState=123
 frames(6); assertLayout()
 interactionState=0x949C9049
@@ -538,14 +530,14 @@ frames(8); assert(#images==0)
 interactionState=0
 for i=1,100 do advance(65); assert(#images==0,"inspection camera must bridge a zero item state") end
 cameraFov=70; frames(18); assertLayout()
-assert(table.concat(log," "):find("masque (inspection-objet)",1,true))
+assert(table.concat(log," "):find("hidden (item-inspection)",1,true))
 -- Dialogue: require global AND personal predicates, and no active aim.
 camera_available=true
 globalTalk=true; pedTalk=false; frames(12); assertLayout()
 globalTalk=false; pedTalk=true; frames(12); assertLayout()
 globalTalk=true; aiming=true; frames(12); assertLayout()
 aiming=false; frames(8); assert(#images==0,"story dialogue hides HUD")
-assert(table.concat(log," "):find("masque (conversation)",1,true))
+assert(table.concat(log," "):find("hidden (conversation)",1,true))
 -- Short line gap must not flicker.
 globalTalk=false; frames(3); assert(#images==0)
 globalTalk=true; frames(5); assert(#images==0)
@@ -590,18 +582,12 @@ frames(32); assert(#images==0,"confirmed HUD missing from valid table hides over
 write(mgr+0x20,"<I8I2",entries,#hashes)
 frames(32); assertLayout()
 camera_available=true
-keys.F12(); frames(30); assertLayout()
-local diag=table.concat(log," ")
-assert(diag:find("GTA VI Better Vitals DIAG 1 DEBUT",1,true) and diag:find("GTA VI Better Vitals DIAG 1 FIN",1,true))
-assert(diag:find("GTA VI Better Vitals DIAG 1 CONTEXTE type_ped=number ped_valide=true objet=false",1,true))
-print("PASS DIAG: quick context, common HUD visibility and disappearance")
 -- Weapon wheel and inventory are the same quick-select component.
 visible(0x2C790E9C,true); frames(32); assertLayout()
 visible(0x3D88F3F5,false); visible(0x944FA9D9,false)
 write(base+0x07453ED0,"<I4",1); write(modal+0x14,"<I4",1)
 vh.game_time=function() return game end
 paused=true; gameplay=false; frames(32); assertLayout()
-assert(table.concat(log," "):find("roue autorisee",1,true))
 -- A real wardrobe/pause still wins even with a stale wheel flag.
 visible(0x4CE02008,true); frames(32); assert(#images==0)
 visible(0x4CE02008,false); frames(48); assertLayout()
@@ -618,56 +604,21 @@ hideTest(function() write(modal+0x14,"<I4",1) end,function() write(modal+0x14,"<
 hideTest(function() write(base+0x09848C01,"<I1",1) end,function() write(base+0x09848C01,"<I1",0) end)
 key="ESCAPE"; advance(16); assert(#images==0,"pre-hide on pause key")
 frames(24); assertLayout()
-assert(bases==1,"quick diagnostic must not restart normal worker")
--- Disable with F11: no more memory reads, and old fallback remains.
-keys.F11(); local stopped=reads; frames(24); assert(reads==stopped); assertLayout()
--- Unsupported build: one signature check then no further reads.
-write(base+0x022DAF20,"c12",string.rep("X",12)); keys.F11()
-frames(12); local unsupported=reads; frames(48); assert(reads==unsupported); assertLayout()
-keys.F11()
--- A moderate stall pauses memory reads and then resumes the same worker.
-write(base+0x022DAF20,"c12",signature)
+assert(bases==1,"guard starts automatically only once")
+-- Severe read stalls stop memory polling; native context detection remains active.
 local fast=vh.mem_read
-local once=true
-vh.mem_read=function(addr,size)
- local b=fast(addr,size)
- if once then now=now+35; once=false end
- return b
-end
-keys.F11(); frames(4); local cooling=reads; frames(24); assert(reads==cooling); assertLayout()
-frames(90); assert(reads>cooling)
-assert(table.concat(log," "):find("reprise dans 2500 ms",1,true))
--- A severe stall still stops further reads.
-keys.F11()
 vh.mem_read=function(addr,size)
  local b=fast(addr,size); now=now+110; return b
 end
-keys.F11(); frames(12); local slow=reads; frames(24); assert(reads==slow); assertLayout()
--- Native inspection detection remains functional after memory guard stops.
+frames(12); local slow=reads; frames(24); assert(reads==slow); assertLayout()
 interactionState=0x949C9049
 frames(8); assert(#images==0); assert(reads==slow)
 interactionState=0
 frames(18); assertLayout(); assert(reads==slow)
-assert(table.concat(log," "):find("protection FPS",1,true))
-globalTalk=true; pedTalk=true
-frames(8); assert(#images==0); assert(reads==slow)
-globalTalk=false; pedTalk=false
-frames(15); assertLayout(); assert(reads==slow)
+globalTalk=true; pedTalk=true; frames(8); assert(#images==0)
+globalTalk=false; pedTalk=false; frames(15); assertLayout()
 vh.mem_read=fast
--- Opaque mock handle: use a table to ensure no numeric assumption.
-opaquePed={handle=ped}
-itemInteraction,camera_available,interactionState=true,true,nil
-keys.F12(); frames(30); assertLayout()
-assert(table.concat(log," "):find("GTA VI Better Vitals DIAG 2 FIN",1,true),"diagnostic works after FPS protection")
-assert(table.concat(log," "):find("GTA VI Better Vitals DIAG 2 CONTEXTE type_ped=table ped_valide=true objet=true",1,true))
-assert(table.concat(log," "):find("etat_objet=123",1,true))
-assert(table.concat(log," "):find("fov_rendu=40",1,true))
-assert(reads==slow,"quick diagnostic must not read memory when guard stopped")
-itemInteraction,opaquePed=false,nil
-advance(50); advance(1600); assertLayout()
-local afterDiag=reads; frames(24); assert(reads==afterDiag,"normal guard stays stopped")
-keys.F11()
-print("PASS UI: pause flags, pause/shop/radar/wheel/modal/frontend, immediate key hide, resume, bounded read rate, F11, incompatible build, slow-read protection")
+print("PASS UI: automatic guard, menus, inspection, dialogue, wheel, fade and FPS protection")
 
 -- A genuinely empty gauge keeps its icon at the centre, full opacity.
 stamina=0

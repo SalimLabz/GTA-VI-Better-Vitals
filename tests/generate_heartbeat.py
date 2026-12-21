@@ -41,7 +41,7 @@ p,_=find_peaks(v,distance=10,prominence=max(v)*.12)
 assert len(p)==2, f'unexpected peaks: {p}'
 print('two peaks:',[round(i*n/fs,3) for i in p], 'RMS gain dB:',round(20*np.log10(np.linalg.norm(pulse)/np.linalg.norm(base)),2))
 def pcm(path,x):write(str(path),fs,np.int16(np.clip(x,-1,1)*32767))
-pcm(root/'scripts/vicehud/heartbeat.wav',pulse)
+pcm(root/'scripts/bettervitals/heartbeat.wav',pulse)
 preview=np.zeros(round(5.5*fs))
 t=np.arange(len(pulse))/fs
 for onset in (0,1.2,2.4,3.6,4.8):

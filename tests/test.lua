@@ -1,4 +1,4 @@
-local input = arg[1] or "scripts/vicehud/main.lua"
+local input = arg[1] or "scripts/bettervitals/main.lua"
 local now, frame, keys, rects, labels, saved = 0, nil, {}, {}, {}, {}
 local ped, health, stamina, focus, dead, available = 11, 80, 60, 13, false, true
 local healthMax, staminaMax=100,100
@@ -30,8 +30,9 @@ vh = {
  store={get=function(k) return saved[k] end,set=function(k,v) saved[k]=v end},
  hotkey=function(k,f) keys[k]=f end, on_frame=function(f) frame=f end,
  ticks=function() return now end, game_time=function() return game end,
- on=function(event,fn) events[event]=fn end, notify=function(s) log[#log+1]=s end, log=function(s) log[#log+1]=s end
+ on=function(event,fn) events[event]=fn end, notify=function(s) error("Unexpected popup: "..s) end, log=function(s) log[#log+1]=s end
 }
+saved["focus-111"]=13
 dofile(input)
 local function advance(ms) now=now+ms; if not paused then game=game+ms end; rects={}; labels={}; frame(); return rects end
 local function assertLayout()
@@ -40,7 +41,7 @@ local function assertLayout()
 end
 assert(#advance(0)==0)
 advance(1600); assertLayout()
-keys.PAGEDOWN(); assert(saved["focus-111"]==13)
+assert(saved["focus-111"]==13)
 local function fillWidth(color)
  local width=0
  for _,r in ipairs(rects) do if r[5]==color then width=math.max(width,r[3]) end end
@@ -105,3 +106,12 @@ keys.PAGEUP(); assert(#advance(0)==0)
 keys.PAGEUP(); assert(#advance(0)==0)
 advance(1600); assert(#rects>0)
 print("PASS: auto activation, centred icons, no text, smoothing, critical pulse, calibration, invalid focus, death, switch, bounds, pause, camera, menu, missing APIs, text fallback, toggle")
+-- Fresh install: establish the usual ten-point capacity without any key.
+saved["focus-111"]=nil
+ped=11; focus=5; health=80; stamina=60
+advance(50); advance(1600)
+assert(saved["focus-111"]==nil,"partial focus must not become the full capacity")
+focus=8; advance(50); assert(saved["focus-111"]==nil)
+focus=10; advance(50); assert(saved["focus-111"]==10)
+focus=15; advance(50); assert(saved["focus-111"]==10,"bonus must not replace the base")
+print("PASS AUTO CALIBRATION: partial, full, bonus")

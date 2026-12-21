@@ -1,9 +1,9 @@
--- GTA VI Better Vitals 1.2 - Stable: read-only, standalone overlay; never changes the game's HUD.
+-- GTA VI Better Vitals 1.3 - Stable: read-only, standalone overlay; never changes the game's HUD.
 -- Coordinates normalized to the window; designed for the provided 1920x1080 capture.
 -- Design units: pixels at 1920x1080. Entire strip fits the 27px below the radar.
 local cfg = { x=34, y=1054, width=299, height=21,
               autoHideCamera=true, autoHidePause=true, autoHideViceMenu=true,
-              diagnosticFullTable=false, hideInspection=true, hideConversations=true,
+              hideInspection=true, hideConversations=true,
               iconFlashMs=750, iconFlashPeriod=550, iconChange=0.0015,
               inferredExpiryMs=10000, bonusRadius=2.0, bonusFlashMs=2700, bonusFlashPeriod=900,
               smoothMs=130, lossHoldMs=180, lossFadeMs=220, criticalHealth=0.20, criticalPeriod=1200,
@@ -66,7 +66,7 @@ local art, textured = {}, false
 local names={"health","stamina","focus"}
 local function load_art()
     if type(vh.texture)~="function" or type(vh.draw.image)~="function" then
-        vh.log("GTA VI Better Vitals: API texture/image indisponible")
+        vh.log("GTA VI Better Vitals: texture/image API unavailable")
         return false
     end
     local assets={"panel","track","critical_fill","critical_icon","loss","notch","critical_join","loss_full","loss_join","boost_flash","boost_flash_join"}
@@ -80,7 +80,7 @@ local function load_art()
         local filename=name..".png"
         local ok,id,why=pcall(vh.texture,filename)
         if not ok or type(id)~="number" or id<0 then
-            vh.log("GTA VI Better Vitals: echec texture "..filename.." / "..tostring(ok and (why or id) or id))
+            vh.log("GTA VI Better Vitals: texture load failed "..filename.." / "..tostring(ok and (why or id) or id))
             return false
         end
         art[name]=id
@@ -88,7 +88,7 @@ local function load_art()
     return true
 end
 textured=load_art()
-vh.log(textured and "GTA VI Better Vitals 1.2 - Stable: 32 textures HD chargees" or "GTA VI Better Vitals 1.2 - Stable: textures HD indisponibles, rendu de secours")
+vh.log(textured and "GTA VI Better Vitals 1.3 - Stable: 32 HD textures loaded" or "GTA VI Better Vitals 1.3 - Stable: HD textures unavailable; fallback renderer")
 local function image(name,x,y,w,h,opacity)
     if w>0 and h>0 then
         vh.draw.image(art[name],x/1920,y/1080,w/1920,h/1080,(opacity or 1)*appearanceOpacity)
@@ -112,7 +112,7 @@ local screen_faded=false
 local game_clock, game_changed = nil, nil
 local last_read = -1000
 local last_ped, stable_since, status = nil, 0, nil
-local last_report, errors = -10000, {}
+local errors = {}
 local baselines, peaks = {}, {}
 local function number(v)
     return type(v) == "number" and v == v and math.abs(v) < math.huge
@@ -130,9 +130,6 @@ end
 local function fraction(v, max)
     if not number(v) or not number(max) or max <= 0 or v < 0 then return nil end
     return math.max(0, math.min(1, v / max))
-end
-local function fmt(v)
-    return number(v) and string.format("%.2f", v) or "N/A"
 end
 -- Only existing native getters are used. Lower observed maximum = baseline.
 local function capacity(key, maximum)
@@ -278,6 +275,34 @@ local function icon_phase(i,now)
     local pulse=0.5+0.5*math.cos((now-a.started)*2*math.pi/cfg.iconFlashPeriod)
     return a.dir,0.88*fade*pulse
 end
+-- Focus exposes the live amount but no verified maximum getter.
+-- Retain prior calibration; start at the observed standard capacity.
+-- Only lower the estimate after sustained recovery to a stable plateau.
+-- Values above the estimate remain bonuses rather than becoming the base.
+local focusLearning={}
+local function focus_capacity(key,value,now)
+    if not key then return nil end
+    local saved=vh.store.get(key)
+    if number(saved) and saved>0 then return saved end
+    local a=focusLearning[key] or {base=10}
+    focusLearning[key]=a
+    if not number(value) or value<0 then return a.base end
+    if a.last~=nil then
+        local d=value-a.last
+        if d>0.001 and d<=a.base*0.15 and value<=a.base+0.001 then
+            a.rising=(a.rising or 0)+1; a.since=now
+        elseif math.abs(d)>0.001 or value>a.base+0.001 then
+            a.rising=0; a.since=nil
+        end
+    end
+    a.last=value
+    if value>=a.base-0.001 and value<=a.base+0.001 then
+        vh.store.set(key,a.base)
+    elseif a.rising and a.rising>=3 and a.since and now-a.since>=5000 and value>0 then
+        a.base=value; vh.store.set(key,a.base)
+    end
+    return a.base
+end
 local function sample(now)
     local ped = native("PLAYER::PLAYER_PED_ID")
     if not ped or native("ENTITY::DOES_ENTITY_EXIST", ped) ~= true then
@@ -308,7 +333,7 @@ local function sample(now)
         s.healthBase=capacity(s.healthKey,s.healthMax)
         s.staminaBase=capacity(s.staminaKey,s.staminaMax)
     end
-    if s.focusKey then s.focusMax = vh.store.get(s.focusKey) end
+    s.focusMax=focus_capacity(s.focusKey,s.focus,now)
     s.values,s.splits,s.caps={},{},{}
     s.values[1],s.splits[1],s.caps[1]=meter(1,s.health,s.healthMax,s.healthBase,now)
     s.values[2],s.splits[2],s.caps[2]=meter(2,s.stamina,s.staminaMax,s.staminaBase,now)
@@ -320,14 +345,6 @@ local function sample(now)
     watch_icon(2,s.stamina,s.staminaBase,now)
     watch_icon(3,s.focus,s.focusMax,now)
     return s
-end
-local function report(s)
-    if not s then return "GTA VI Better Vitals: pas de personnage actif stable." end
-    return "GTA VI Better Vitals: vie " .. fmt(s.health) .. "/" .. fmt(s.healthMax)
-        .. " | endurance " .. fmt(s.stamina) .. "/" .. fmt(s.staminaMax)
-        .. " | focus " .. fmt(s.focus) .. "/" .. fmt(s.focusMax)
-        .. " | bases vie/endurance "..fmt(s.healthBase).."/"..fmt(s.staminaBase)
-        .. " | capacites HUD "..fmt(s.caps and s.caps[1]).."/"..fmt(s.caps and s.caps[2]).."/"..fmt(s.caps and s.caps[3])
 end
 -- Rounded frame made of non-overlapping horizontal bands, using the
 -- same rectangle primitive as 0.2.0 (no extra texture or hook dependency).
@@ -445,7 +462,7 @@ local function play_beat(gain)
         beat_id=id
     else
         audio_failed=true
-        vh.log("GTA VI Better Vitals audio: heartbeat indisponible / "..tostring(ok and why or id))
+        vh.log("GTA VI Better Vitals audio: heartbeat unavailable / "..tostring(ok and why or id))
     end
 end
 local function update_heartbeat(value,now)
@@ -589,76 +606,11 @@ local ui = {
 local function ui_ptr(v)
     return type(v)=="number" and v>=0x10000 and v<0x7FFFFFFFFFF0 and v%8==0
 end
--- F12 quick context diagnostic, separate from the memory guard.
--- A handle is not necessarily a Lua number (ViceLua uses opaque handles).
-local function diagnostic_context(id)
-    local context={}
-    local function get(name,...)
-        coroutine.yield()
-        return native(name,...)
-    end
-    local function scalar(v)
-        if type(v)=="boolean" or number(v) then return tostring(v) end
-        if type(v)=="string" and v:match("^[%w_%-]+$") and #v<=64 then return v end
-        if v==nil then return "nil" end
-        return type(v)
-    end
-    local function probe(label,name,...)
-        context[#context+1]=label.."="..scalar(get(name,...))
-    end
-    local ped=get("PLAYER::PLAYER_PED_ID")
-    context[#context+1]="type_ped="..type(ped)
-    local valid=ped~=nil and ped~=false and ped~=0 and get("ENTITY::DOES_ENTITY_EXIST",ped)==true
-    context[#context+1]="ped_valide="..tostring(valid)
-    if valid then
-        probe("objet","TASK::IS_PED_RUNNING_TASK_ITEM_INTERACTION",ped,false)
-        probe("etat_objet","TASK::GET_ITEM_INTERACTION_STATE",ped)
-        probe("scenario","PED::IS_PED_USING_ANY_SCENARIO",ped,false)
-        probe("telephone","PED::IS_PED_RUNNING_MOBILE_PHONE_TASK",ped,false)
-        probe("conversation_ped","AUDIO::_IS_PED_IN_ANY_CONVERSATION",ped,false)
-    end
-    local player=get("PLAYER::GET_PLAYER_INDEX")
-    if player~=nil and player~=false then
-        probe("joueur_actif","PLAYER::IS_PLAYER_PLAYING",player)
-    end
-    probe("conversation","AUDIO::_IS_ANY_CONVERSATION_PLAYING",false)
-    probe("camera_jeu","CAM::IS_GAMEPLAY_CAM_RENDERING")
-    probe("visee","CAM::IS_AIM_CAM_ACTIVE")
-    probe("cinematique","CAM::IS_CINEMATIC_CAM_RENDERING")
-    probe("camera_indice","CAM::IS_GAMEPLAY_HINT_ACTIVE")
-    probe("transition_script","CAM::IS_INTERPOLATING_TO_SCRIPT_CAMS")
-    probe("fov_jeu","CAM::GET_GAMEPLAY_CAM_FOV")
-    probe("fov_rendu","CAM::GET_FINAL_RENDERED_CAM_FOV")
-    vh.log("GTA VI Better Vitals DIAG "..id.." CONTEXTE "..table.concat(context," "))
-end
-local quick={serial=0,next=0,worker=nil}
-local function start_quick()
-    if quick.worker then vh.notify("GTA VI Better Vitals diagnostic deja en cours"); return end
-    quick.serial=quick.serial+1
-    local id=quick.serial
-    quick.next=0
-    quick.worker=coroutine.create(function()
-        vh.log("GTA VI Better Vitals DIAG "..id.." DEBUT - contexte rapide")
-        diagnostic_context(id)
-        vh.log("GTA VI Better Vitals DIAG "..id.." FIN")
-        vh.notify("GTA VI Better Vitals diagnostic "..id.." termine")
-    end)
-end
-local function run_quick(now)
-    if not quick.worker or now<quick.next then return end
-    quick.next=now+50
-    local ok,err=coroutine.resume(quick.worker)
-    if not ok then
-        vh.log("GTA VI Better Vitals DIAG: contexte interrompu ("..tostring(err)..")")
-        vh.notify("GTA VI Better Vitals diagnostic interrompu")
-        quick.worker=nil
-    elseif coroutine.status(quick.worker)=="dead" then quick.worker=nil end
-end
 local function ui_worker()
     -- Startup base resolved once; never enumerate modules again in gameplay.
     local ok,base=pcall(vh.game_base)
     if not ok or not ui_ptr(base) then
-        ui.failure="base du jeu indisponible"; return
+        ui.failure="game base unavailable"; return
     end
     local function read(addr,n)
         coroutine.yield()
@@ -666,27 +618,14 @@ local function ui_worker()
         local before=vh.ticks()
         local ok,b=pcall(vh.mem_read,addr,n)
         local elapsed=math.max(0,vh.ticks()-before)
-        if ui.diagnosticOnly then
-            -- Explicit one-shot diagnostic: slower samples get a longer
-            -- rest, not an automatic restart of the continuous guard.
-            if elapsed>=30 then ui.interval=500 end
-            if elapsed>=100 then ui.failure="diagnostic trop lent"; return nil end
-        elseif elapsed>=8 and ui.interval<250 then
-            ui.interval=250
-            vh.log("GTA VI Better Vitals UI: lecture lente; sondage ralenti a 250 ms")
-        end
-        if not ui.diagnosticOnly then
-            -- Do not permanently lose the wardrobe detector because of a
-            -- single scheduling hitch. Keep the cached table and pause
-            -- memory polling; an exceptional long stall still stops it.
-            if elapsed>=100 then
-                ui.failure="lecture trop lente; protection FPS"
-                return nil
-            elseif elapsed>=30 then
-                ui.interval=math.max(ui.interval,250)
-                ui.next=math.max(ui.next,vh.ticks()+2500)
-                vh.log("GTA VI Better Vitals UI: lecture lente "..elapsed.." ms; protection FPS, reprise dans 2500 ms")
-            end
+        if elapsed>=8 and ui.interval<250 then ui.interval=250 end
+        if elapsed>=100 then
+            ui.failure="slow read; FPS protection"
+            return nil
+        elseif elapsed>=30 then
+            ui.interval=math.max(ui.interval,250)
+            ui.next=math.max(ui.next,vh.ticks()+2500)
+            vh.log("GTA VI Better Vitals UI: slow read; retry in 2500 ms")
         end
         if ok and type(b)=="string" and #b==n then return b end
         return nil
@@ -698,24 +637,24 @@ local function ui_worker()
     -- Unhooked map helper signature from VODKA's supported image.
     local signature=read(base+0x022DAF20,12)
     if signature~=string.char(0x48,0x83,0xEC,0x28,0x48,0x83,0xB9,0xC0,0x01,0,0,0) then
-        ui.failure=ui.failure or "signature b99f876b non reconnue"; return
+        ui.failure=ui.failure or "unsupported b99f876b signature"; return
     end
-    vh.log("GTA VI Better Vitals UI: signature b99f876b OK; detection ciblee")
+    vh.log("GTA VI Better Vitals UI: signature b99f876b OK; targeted detection")
     local wanted={
         [0x01C46AD2]="pause",
-        [0x4CE02008]="boutique",
-        [0x2C790E9C]="roue",
+        [0x4CE02008]="shop",
+        [0x2C790E9C]="wheel",
         [0x3D88F3F5]="radar",
         [0x944FA9D9]="hud"
     }
-    local order={"pause","boutique","radar","hud","roue"}
+    local order={"pause","shop","radar","hud","wheel"}
     local pointers,knownVT={},{}
     local previousMgr,previousEntries,previousCount,refresh=nil,nil,nil,-100000
     local seen,absent={},{}
     local validated={}
     local shopClear,shopLast=0,nil
     local function set(name,active)
-        if name=="boutique" then
+        if name=="shop" then
             -- A wardrobe transition or missing read is not proof of exit.
             -- Only two definite inactive observations can clear a latch.
             if active==true then
@@ -740,7 +679,7 @@ local function ui_worker()
     local function component(name)
         local p=pointers[name]
         if not ui_ptr(p) then
-            if name=="boutique" then
+            if name=="shop" then
                 -- Explicitly absent after a valid table refresh is checked
                 -- there, not repeatedly counted as fresh negative reads.
                 if not absent[name] then set(name,nil) end
@@ -758,7 +697,7 @@ local function ui_worker()
         local valid=knownVT[vt]
         if validated[name]~=valid then
             validated[name]=valid
-            vh.log("GTA VI Better Vitals UI composant "..name..": "..(valid and "valide" or "vtable non reconnue"))
+            vh.log("GTA VI Better Vitals UI component "..name..": "..(valid and "valid" or "unrecognized vtable"))
         end
         if not valid then set(name,nil); return end
         local vis,mask,state=string.unpack("<I4I2I1",b,0x35)
@@ -766,7 +705,7 @@ local function ui_worker()
         if name=="radar" or name=="hud" then
             if visible and not seen[name] then
                 seen[name]=true
-                vh.log("GTA VI Better Vitals UI: "..name.." visible confirme")
+                vh.log("GTA VI Better Vitals UI: "..name.." confirmed visible")
             end
             set(name,seen[name] and not visible)
         else set(name,visible) end
@@ -804,77 +743,25 @@ local function ui_worker()
             absent[name]=not pointers[name]
             if pointers[name] then list[#list+1]=name
             else
-                if name=="boutique" then set(name,false) else set(name,seen[name] and absent[name]) end
+                if name=="shop" then set(name,false) else set(name,seen[name] and absent[name]) end
             end
         end
         local desc=table.concat(list,", ")
         if desc~=ui.components then
             ui.components=desc
-            vh.log("GTA VI Better Vitals UI composants: "..(desc~="" and desc or "aucun"))
+            vh.log("GTA VI Better Vitals UI components: "..(desc~="" and desc or "none"))
         end
     end
-    -- On-demand diagnostics only. The table is already identified by
-    -- the build signature; no arbitrary memory scan, no writes. Each
-    -- read still yields to the same FPS budget. Logs contain only HUD
-    -- hashes and state fields, never process addresses or player data.
-    local function snapshot()
-        ui.snapshotPending=false; ui.snapshotRunning=true
-        ui.snapshotSerial=(ui.snapshotSerial or 0)+1
-        local id=ui.snapshotSerial
-        vh.log("GTA VI Better Vitals DIAG "..id.." DEBUT - conserver cet ecran")
-        vh.log("GTA VI Better Vitals DIAG "..id.." camera="..tostring(native("CAM::IS_GAMEPLAY_CAM_RENDERING"))..
-            " faded="..tostring(native("CAM::IS_SCREEN_FADED_OUT")))
-        diagnostic_context(id)
-        local mgr=val(base+0x0999ABD8,"<I8",8)
-        local header=ui_ptr(mgr) and read(mgr+0x20,10) or nil
-        local entries,count
-        if header then entries,count=string.unpack("<I8I2",header) end
-        if not ui_ptr(entries) or not count or count<1 or count>4096 then
-            vh.log("GTA VI Better Vitals DIAG "..id.." : table indisponible")
-        else
-            local limit=math.min(count,128)
-            vh.log("GTA VI Better Vitals DIAG "..id.." composants="..count.." lus="..limit.." format=hash:state:mask:vis:vt")
-            local data=read(entries,16*limit)
-            local rows={}
-            if data then
-                for j=0,limit-1 do
-                    if ui.failure then break end
-                    local hash,p=string.unpack("<I4xxxxI8",data,16*j+1)
-                    if ui_ptr(p) then
-                        local b=read(p,0x3B)
-                        if b then
-                            local vt=string.unpack("<I8",b)
-                            local vis,mask,state=string.unpack("<I4I2I1",b,0x35)
-                            local kind=knownVT[vt]
-                            if kind==nil and ui_ptr(vt) then
-                                kind=val(vt+0x28,"<I8",8)==base+0x04DF8430
-                                knownVT[vt]=kind
-                            end
-                            rows[#rows+1]=string.format("%08X:%02X:%04X:%08X:%s",hash,state,mask,vis,kind==true and "ok" or kind==false and "non" or "?")
-                        end
-                    end
-                    if #rows>=6 or j==limit-1 then
-                        if #rows>0 then vh.log("GTA VI Better Vitals DIAG "..id.." "..table.concat(rows," ")) end
-                        rows={}
-                    end
-                end
-            else vh.log("GTA VI Better Vitals DIAG "..id.." : lecture table impossible") end
-        end
-        vh.log("GTA VI Better Vitals DIAG "..id.." FIN")
-        ui.snapshotRunning=false
-        if not ui.failure then vh.notify("GTA VI Better Vitals diagnostic "..id.." termine") end
-    end
-    if ui.diagnosticOnly then snapshot(); return end
     while not ui.failure do
-        component("boutique")
-        component("roue")
+        component("shop")
+        component("wheel")
         -- The pause flags are adjacent: a single two-byte read.
         local flags=read(base+0x0ABBE2E0,2)
         set("pause-native",flags and (flags:byte(1)~=0 or flags:byte(2)~=0))
         component("pause")
         readflag("frontend",base+0x09848C01,"<I1",1)
-        component("boutique")
-        readflag("pause-systeme",base+0x07446278,"<I1",1)
+        component("shop")
+        readflag("pause-system",base+0x07446278,"<I1",1)
         component("radar")
         component("hud")
         readflag("pause-extra",base+0x07453ED0,"<I4",4)
@@ -882,7 +769,6 @@ local function ui_worker()
         if ui_ptr(modal) then readflag("modal",modal+0x14,"<I4",4)
         else set("modal",false) end
         refresh_table()
-        if ui.snapshotPending and not ui.failure then snapshot() end
     end
 end
 -- Start the inspection session ONLY from the known collectible state.
@@ -890,7 +776,7 @@ end
 -- A generic item task cannot start a session, so eating stays visible.
 -- No additional memory reads or worker scans.
 local inspection={next=0,hidden=false,clearCount=0,holdUntil=0,dialogue=false,dialogueUntil=0,
-    freeFov=nil,fovNext=0,entryFov=nil,lastEvidence=0,lastDetail=nil}
+    freeFov=nil,fovNext=0,entryFov=nil,lastEvidence=0}
 local function context_reason(now)
     if not cfg.hideInspection and not cfg.hideConversations then return nil end
     if now>=inspection.next then
@@ -911,7 +797,6 @@ local function context_reason(now)
                     now-inspection.fovNext<=3000 and math.abs(fov-inspection.freeFov)>=1.5 then
                     inspection.entryFov=fov
                 else inspection.entryFov=nil end
-                inspection.lastDetail=nil
             end
             inspection.hidden=true; inspection.clearCount=0
             inspection.holdUntil=now+600; inspection.lastEvidence=now
@@ -927,12 +812,6 @@ local function context_reason(now)
                 end
             end
             local stillInspecting=(state~=nil and state~=0) or task==true or cameraHold==true
-            local detail=tostring(state).."/"..tostring(task).."/"..tostring(cameraHold==true)
-            if detail~=inspection.lastDetail then
-                inspection.lastDetail=detail
-                vh.log("GTA VI Better Vitals inspection: etat="..tostring(state).." tache="..tostring(task)..
-                    " camera="..tostring(fov).." maintien="..tostring(stillInspecting))
-            end
             if stillInspecting then
                 inspection.clearCount=0; inspection.holdUntil=now+600; inspection.lastEvidence=now
             elseif state==0 then
@@ -951,8 +830,7 @@ local function context_reason(now)
                 inspection.clearCount=0
             end
             if not inspection.hidden then
-                vh.log("GTA VI Better Vitals inspection: sortie confirmee")
-                inspection.entryFov=nil; inspection.lastDetail=nil
+                inspection.entryFov=nil
             end
         elseif state==0 and now>=inspection.fovNext and not ui.hidden and not next(ui.reasons) then
             -- Sparse (1/s) baseline; no extra per-frame native/reads.
@@ -980,24 +858,15 @@ local function context_reason(now)
             inspection.dialogueUntil=0
         end
     end
-    if inspection.hidden then return "inspection-objet" end
+    if inspection.hidden then return "item-inspection" end
     if inspection.dialogue then return "conversation" end
     return nil
 end
-local function ui_reset()
-    ui.worker=nil; ui.reasons={}; ui.next=0; ui.interval=65
-    inspection.next=0; inspection.hidden=false; inspection.clearCount=0; inspection.holdUntil=0; inspection.dialogue=false; inspection.dialogueUntil=0
-    inspection.freeFov=nil; inspection.fovNext=0; inspection.entryFov=nil; inspection.lastEvidence=0; inspection.lastDetail=nil
-    ui.failure=nil; ui.hidden=false; ui.clearSince=nil; ui.holdUntil=0
-    ui.lastState=nil; ui.lastReason=nil; ui.wheel=false; ui.components=nil; ui.snapshotPending=false; ui.snapshotRunning=false
-    ui.diagnosticOnly=false; ui.resumeGuard=nil; ui.resumeFailure=nil
-end
-if not ui.enabled then vh.log("GTA VI Better Vitals UI: API memoire non disponible; controles de secours") end
 local function wheelException(name)
     return name=="radar" or name=="hud" or name=="pause-extra" or name=="modal"
 end
 local function ui_hidden(now)
-    if not ui.enabled then return false end
+    if not ui.enabled and type(vh.mem_read)=="function" and type(vh.game_base)=="function" then ui.enabled=true end
     -- Pre-hide on the actual pause/map keys supplied in bindings.ini.
     -- Non-blocking polling; does not consume the input or toggle blindly.
     if type(vh.key_pressed)=="function" then
@@ -1005,40 +874,31 @@ local function ui_hidden(now)
         local ok2,map=pcall(vh.key_pressed,"M")
         if (ok and esc==true) or (ok2 and map==true) then ui.holdUntil=now+1000 end
     end
-    if not ui.failure and now>=ui.next then
+    if ui.enabled and not ui.failure and now>=ui.next then
         ui.next=now+ui.interval
         if not ui.worker then ui.worker=coroutine.create(ui_worker) end
         local ok,why=coroutine.resume(ui.worker)
         if not ok then ui.failure=tostring(why) end
-        if ui.diagnosticOnly and (coroutine.status(ui.worker)=="dead" or ui.failure) then
-            local resume,oldFailure,problem=ui.resumeGuard,ui.resumeFailure,ui.failure
-            ui_reset()
-            ui.enabled=resume
-            ui.failure=oldFailure
-            if problem then vh.log("GTA VI Better Vitals DIAG: arrete ("..problem..")"); vh.notify("GTA VI Better Vitals diagnostic interrompu") end
-        elseif coroutine.status(ui.worker)=="dead" and not ui.failure then ui.failure="sonde terminee" end
-        if ui.failure and not ui.diagnosticOnly then
+        if coroutine.status(ui.worker)=="dead" and not ui.failure then ui.failure="worker ended" end
+        if ui.failure then
             ui.reasons={}
-            vh.log("GTA VI Better Vitals UI: detection avancee arretee ("..ui.failure.."), controles de secours actifs")
+            vh.log("GTA VI Better Vitals UI: advanced detection stopped ("..ui.failure.."), fallback checks active")
         end
     end
     local reason=context_reason(now)
     -- Arms and Items share the game's quick-select component. It is an
     -- allow-list exception, never a reason to hide. Do not override
     -- confirmed pause, wardrobe, inspect, dialogue or manual hide.
-    local wheel=ui.reasons.roue==true
+    local wheel=ui.reasons.wheel==true
     if not reason then
         for name in pairs(ui.reasons) do
-            if name~="roue" and not (wheel and wheelException(name)) then
+            if name~="wheel" and not (wheel and wheelException(name)) then
                 reason=name; break
             end
         end
     end
-    if now<ui.holdUntil then reason=reason or "touche menu" end
+    if now<ui.holdUntil then reason=reason or "menu key" end
     local allowedWheel=wheel and not reason
-    if allowedWheel~=ui.wheel then
-        vh.log("GTA VI Better Vitals UI: roue "..(allowedWheel and "autorisee" or "fermee"))
-    end
     ui.wheel=allowedWheel
     if reason then
         ui.hidden=true; ui.clearSince=nil; ui.lastReason=reason
@@ -1048,7 +908,7 @@ local function ui_hidden(now)
             ui.hidden=false; ui.lastReason=nil
         end
     end
-    local state=ui.hidden and "masque" or "jeu"
+    local state=ui.hidden and "hidden" or "gameplay"
     if state~=ui.lastState then
         ui.lastState=state
         vh.log("GTA VI Better Vitals UI: "..state..(reason and " ("..reason..")" or ""))
@@ -1079,63 +939,19 @@ if cfg.autoHideViceMenu and type(vh.on)=="function" then
     pcall(vh.on,"menu_opened",function() menu_open=true; appearance_hidden(); reset_heartbeat() end)
     pcall(vh.on,"menu_closed",function() menu_open=false end)
 end
-vh.hotkey("F12", function()
-    if not cfg.diagnosticFullTable then start_quick(); return end
-    if type(vh.mem_read)~="function" or type(vh.game_base)~="function" then
-        vh.notify("GTA VI Better Vitals diagnostic indisponible : API memoire absente")
-    elseif ui.diagnosticOnly then
-        vh.notify("GTA VI Better Vitals diagnostic deja en cours")
-    else
-        local resume,oldFailure=ui.enabled,ui.failure
-        ui_reset()
-        ui.enabled=true; ui.diagnosticOnly=true; ui.resumeGuard=resume; ui.resumeFailure=oldFailure
-        ui.interval=250; ui.snapshotPending=true
-        vh.notify("GTA VI Better Vitals diagnostic : garder cet ecran jusqu a confirmation")
-    end
-end)
-vh.hotkey("F11", function()
-    ui.enabled=not ui.enabled and type(vh.mem_read)=="function" and type(vh.game_base)=="function"
-    ui_reset()
-    vh.notify(ui.enabled and "GTA VI Better Vitals: detection menus activee" or "GTA VI Better Vitals: detection menus avancee arretee")
-end)
 vh.hotkey("PAGEUP", function()
     active = not active
     if not active then appearance_hidden() end
     reset_heartbeat()
     status, last_ped = nil, nil
     peaks={}
-    last_read, last_report = -1000, -10000
+    last_read = -1000
     reset_visual()
     game_clock, game_changed = nil, nil
     camera_count, hidden_camera, screen_faded = 0, false, false
-    vh.notify(active and "GTA VI Better Vitals active" or "GTA VI Better Vitals masque")
-end)
-vh.hotkey("PAGEDOWN", function()
-    if not active or menu_open or hidden_camera or ui.hidden or not status or not status.focusKey or not number(status.focus) or status.focus <= 0 then
-        vh.notify("GTA VI Better Vitals: focus indisponible")
-        return
-    end
-    -- User explicitly confirms the native gauge is full before pressing this key.
-    vh.store.set(status.focusKey, status.focus)
-    status.focusMax = status.focus
-    peaks={}
-    for _,kind in ipairs({"health","stamina"}) do
-        local key,maximum=status[kind.."Key"],status[kind.."Max"]
-        if key and number(maximum) and maximum>0 then
-            baselines[key]=maximum
-            vh.store.set(key,maximum)
-        end
-    end
-    last_read=-1000
-    bonusAlerts={}
-    iconAlerts={}
-    vh.log(report(status) .. " [calibration utilisateur]")
-    vh.notify("GTA VI Better Vitals: focus calibre a " .. fmt(status.focusMax))
 end)
 vh.on_frame(function()
-    if quick.worker then run_quick(vh.ticks()) end
     if not active then
-        if ui.diagnosticOnly then ui_hidden(vh.ticks()) end
         appearance_hidden()
         reset_heartbeat(); return
     end
@@ -1155,10 +971,6 @@ vh.on_frame(function()
             local old_ped=last_ped
             status=sample(now)
             if old_ped~=last_ped then reset_visual(); reset_heartbeat() end
-            if status and now-last_report>=5000 then
-                last_report=now
-                vh.log(report(status))
-            end
         else status=nil end
     end
     if menu_open or effectivePause or (hidden_camera and (not wheel or screen_faded)) or gameUI or not status then
@@ -1194,5 +1006,5 @@ vh.on_frame(function()
     end
 end)
 if type(vh.on_unload)=="function" then pcall(vh.on_unload,reset_heartbeat) end
-if not audio_supported() then vh.log("GTA VI Better Vitals audio: API indisponible; alerte visuelle seule") end
-vh.log("GTA VI Better Vitals 1.2 - Stable charge et actif (detection menus ciblee; F11 active/desactive; F12 diagnostic rapide; roue autorisee; inspection continue; fondu HUD 160 ms); PAGEUP active/masque; PAGEDOWN calibre jauges normales (focus plein, sans boost).")
+if not audio_supported() then vh.log("GTA VI Better Vitals audio: API unavailable; visual warning only") end
+vh.log("GTA VI Better Vitals 1.3 - Stable loaded.")

@@ -39,7 +39,7 @@ d.rectangle((0,0,9,330),fill='#eb8eb4')
 d.text((48,35),'GTA VI',font=f(26,True),fill='#ed93b8')
 d.text((46,70),'BETTER VITALS',font=f(64,True),fill='#faf0f7')
 d.text((50,151),'HEALTH  /  STAMINA  /  FOCUS',font=f(20,True),fill='#92d7ca')
-d.text((50,189),'STORY MODE     •     1.2 STABLE',font=f(15),fill='#ccc7e2')
+d.text((50,189),'STORY MODE     •     1.3 STABLE',font=f(15),fill='#ccc7e2')
 im.paste(bar((1,1,1)),(50,240));im.save(out/'banner.png',optimize=True)
 layout('YOUR VITALS, AT A GLANCE','Health  •  Stamina  •  Focus',bar((1,.78,.9))).save(out/'design.png',optimize=True)
 frames=[]

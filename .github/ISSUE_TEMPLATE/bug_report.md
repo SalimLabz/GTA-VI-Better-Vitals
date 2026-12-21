@@ -6,7 +6,7 @@ labels: bug
 assignees: ''
 ---
 
-**Version and edition:** 1.2 / 1.0, Standard / Silent
+**Version and edition:** 1.3, Heartbeat / Silent
 
 **Environment:** VODKA, ViceHook, game build; other active mods
 

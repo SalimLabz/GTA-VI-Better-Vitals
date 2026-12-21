@@ -2,7 +2,7 @@
 from pathlib import Path
 from PIL import Image, ImageDraw
 import math
-OUT=Path(__file__).resolve().parents[1]/"scripts/vicehud"
+OUT=Path(__file__).resolve().parents[1]/"scripts/bettervitals"
 OUT.mkdir(exist_ok=True)
 S=8
 def rgba(s):
