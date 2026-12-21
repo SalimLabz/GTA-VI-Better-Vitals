@@ -1,0 +1,15 @@
+GTA VI Better Vitals 2.0.0 Stable - Release verification
+
+Rust core tests: 18 passed, 0 failed.
+Windows x64 release build: successful.
+Phone dialogue exemption: simulated state transitions passed; actual calls
+were subsequently validated by the user on VODKA; hands-free variants were not separately verified.
+Manager PowerShell tests: passed (PowerShell 7.5.4, simulated launcher folders).
+Covered: launcher detection, invalid input, clean install, Lua/alpha migration,
+audio and calibration preservation, unrelated file protection, uninstall,
+release selection, checksum validation, corrupted download rejection,
+and rollback after a simulated placement failure.
+
+The final phone-fix build was validated in-game by the user on VODKA.
+The GitHub update download was tested with simulated release responses;
+a real 2.0.0 update requires publishing the official ZIP and checksum.

@@ -1,0 +1,361 @@
+//! Pure state machine. All times are monotonic milliseconds.
+#[derive(Clone,Copy,Debug,Default)]
+pub struct Gauge {
+    pub fill:f32, pub split:f32, pub known:bool, pub ratio:f32,
+    base:f32, peak:f32, native_boost:bool, visual_cap:f32, last:f32,
+    plateau:Option<u64>, visual_full:Option<u64>, alert:Option<u64>, pending:bool,
+    anchor:f32, direction:i8, icon_start:u64, icon_last:u64,
+}
+impl Gauge {
+    pub fn update(&mut self, value:Option<f32>, max:Option<f32>, base:f32, now:u64) {
+        let Some(v)=value.filter(|v|v.is_finite()&&*v>=0.) else {self.known=false; self.fill=0.; self.split=1.;return};
+        if !base.is_finite()||base<=0. {self.known=false;return}
+        let initial=!self.known||self.base!=base;
+        if initial {*self=Self{known:true,base,peak:base,visual_cap:base,last:v,anchor:v,split:1.,fill:(v/base).min(1.),..Self::default()};}
+        let eps=(base*0.0001).max(0.001);
+        let old_peak=self.peak;
+        if let Some(m)=max.filter(|m|m.is_finite()&&*m>base+eps) {
+            self.peak=m.max(v);self.native_boost=true;self.plateau=None;
+        } else if max.is_some() && self.native_boost {
+            self.peak=base.max(v);self.native_boost=false;self.plateau=None;
+        } else {
+            self.peak=self.peak.max(base).max(v);
+            if self.peak>base+eps&&(v-base).abs()<=eps {
+                if now-*self.plateau.get_or_insert(now)>=10_000 {self.peak=base;self.plateau=None;}
+            } else {self.plateau=None;}
+        }
+        if self.peak<old_peak-base*0.001 {self.pending=false;}
+        if !initial&&self.peak>old_peak+base*0.001 {self.pending=true;}
+        if v>base {
+            if initial||self.last<=base {self.visual_cap=v;} else {self.visual_cap=self.visual_cap.max(v);}
+            self.fill=v/self.visual_cap;self.split=base/self.visual_cap;self.visual_full=None;
+            if self.pending {self.alert=Some(now);self.pending=false;}
+        } else {
+            self.split=1.;self.alert=None;
+            if initial {self.fill=v/base;}
+            else if v<self.last {self.fill*=v/self.last;}
+            else if v>self.last {self.fill+=(1.-self.fill)*(v-self.last)/(base-self.last);}
+            if v==base {
+                if now-*self.visual_full.get_or_insert(now)>=10_000&&self.peak<=base+eps {self.fill=1.;}
+            } else {self.visual_full=None;}
+        }
+        self.fill=self.fill.clamp(0.,1.);self.ratio=(v/base).clamp(0.,1.);
+        let delta=v-self.anchor;
+        if delta.abs()>=(base*0.0015).max(0.0001) {
+            let d=if delta<0. {-1}else{1};
+            if self.direction!=d||now.saturating_sub(self.icon_last)>=750 {self.icon_start=now;}
+            self.direction=d;self.icon_last=now;self.anchor=v;
+        }
+        self.last=v;
+    }
+    pub fn bonus(&self,now:u64)->f32 {self.alert.map(|t| pulse(now-t,900)*0.88*((2700u64.saturating_sub(now-t)) as f32/600.).min(1.)).unwrap_or(0.)}
+    pub fn icon(&self,now:u64)->(i8,f32) {
+        let r=750u64.saturating_sub(now.saturating_sub(self.icon_last));
+        (self.direction,if self.direction==0||r==0 {0.}else{pulse(now-self.icon_start,550)*0.88*(r as f32/250.).min(1.)})
+    }
+}
+pub fn pulse(ms:u64,period:u64)->f32 {0.5+0.5*((ms%period)as f32*std::f32::consts::TAU/period as f32).cos()}
+#[derive(Default)]
+pub struct Damage { pub visual:f32,pub ghost:f32, target:f32,split:f32, hold:u64, ready:bool }
+impl Damage {
+    pub fn step(&mut self,g:&Gauge,dt:u64,now:u64) {
+        if !g.known { *self=Self::default(); return; }
+        let v=g.fill;
+        if !self.ready||(g.split!=self.split&&g.split<1.) {
+            *self=Self{visual:v,ghost:v,target:v,split:g.split,ready:true,hold:0};return;
+        }
+        if v<self.target-0.00001 {
+            if self.ghost<=self.visual+0.003 {self.hold=now+180;}
+            self.ghost=self.ghost.max(self.visual).max(self.target);
+        } else if v>self.target+0.00001 {self.ghost=v;self.visual=v;}
+        let dt=dt.min(100) as f32;
+        self.visual=v+(self.visual-v)*(-dt/130.).exp();
+        if (self.visual-v).abs()<0.002 {self.visual=v;}
+        if now>=self.hold {self.ghost=v+(self.ghost-v)*(-dt/220.).exp();}
+        if self.ghost<=self.visual+0.003 {self.ghost=self.visual;}
+        self.target=v;self.split=g.split;
+    }
+}
+
+
+// A -1 zone is explicitly absent (observed on the supported build).
+// None and other invalid values remain unknown; never invent a maximum.
+pub fn armor_capacity(total: f32, maxima: [Option<f32>;6]) -> Option<f32> {
+    let cap = maxima.into_iter().try_fold(0., |acc, x| match x {
+        Some(-1.) => Some(acc),
+        Some(v) if v.is_finite() && (0. ..=10000.).contains(&v) => Some(acc+v),
+        _ => None,
+    })?;
+    (cap>0. && total.is_finite() && total>=0. && total<=cap+0.01).then_some(cap)
+}
+
+// Experimental consumption-correlated theme. No assumed gameplay effect duration.
+// A short confirmation window bridges inventory and stat updates; a theme stays
+// active while a measured effect differs from the pre-consumption snapshot.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct EffectSnapshot { pub health:Option<f32>, pub stamina:Option<f32>, pub focus_extra:Option<f32>, pub depletion:Option<f32>, pub recharge:Option<f32> }
+impl EffectSnapshot {
+    pub fn difference(self, base:Self)->u8 {
+        let a=[self.health,self.stamina,self.focus_extra,self.depletion,self.recharge];
+        let b=[base.health,base.stamina,base.focus_extra,base.depletion,base.recharge];
+        let mut flags=0;
+        for i in 0..5 {if let (Some(v),Some(w))=(a[i],b[i]) {
+            let eps=if i<3 {0.05}else{0.025};
+            if v.is_finite()&&w.is_finite()&&if i<3 {v>w+eps}else{(v-w).abs()>eps} {flags|=1<<i;}
+        }}
+        flags
+    }
+}
+#[derive(Default)]
+pub struct Adrenaline { count:Option<i32>, previous:Option<EffectSnapshot>, baseline:Option<EffectSnapshot>, consumed:u64, last_effect:u64, pub gold:bool, pub flags:u8, learned:u8, theme:ThemeAnimation }
+impl Adrenaline {
+    pub fn sample(&mut self, now:u64, count:Option<i32>, snap:EffectSnapshot) {
+        let old=self.count;
+        let mut consumed_now=false;
+        if let Some(n)=count.filter(|n|(0..=10000).contains(n)) {
+            self.count=Some(n);
+            if old.is_some_and(|o|n<o) {
+                if self.baseline.is_none() {self.baseline=self.previous;}
+                self.consumed=now; self.last_effect=now; consumed_now=true;
+            }
+        }
+        if let Some(base)=self.baseline {
+            let flags=snap.difference(base);
+            if now.saturating_sub(self.consumed)<=4000 {self.learned|=flags;}
+            self.flags=flags&self.learned;
+            if self.flags!=0 {self.last_effect=now;}
+            // Bridge a delayed stat change, then require measurable evidence.
+            self.gold=now.saturating_sub(self.consumed)<=4000 || now.saturating_sub(self.last_effect)<=1800;
+            if !self.gold {self.baseline=None;self.flags=0;self.learned=0;}
+        } else {self.gold=false;self.flags=0;}
+        if self.baseline.is_none(){self.previous=Some(snap);}
+        self.theme.update(now,self.gold,consumed_now);
+    }
+    pub fn visual(&self,now:u64)->ThemeVisual {self.theme.visual(now)}
+}
+
+// These are display-only transitions; effect detection is unchanged.
+pub const GOLD_SWEEP_MS:u64=260;
+pub const FLASH_PERIOD_MS:u64=450;
+#[derive(Clone, Copy, Debug)]
+pub struct ThemeVisual { pub gold:bool, pub sweep:f32, pub flash:f32 }
+#[derive(Default)]
+struct ThemeAnimation {gold:bool, changed:Option<u64>, sweep:bool}
+impl ThemeAnimation {
+    fn update(&mut self,now:u64,gold:bool,consumed:bool) {
+        if self.gold!=gold {
+            self.gold=gold;self.changed=Some(now);self.sweep=gold;
+        }else if gold&&consumed {
+            // A second dose while gold is already active replays only the pulse.
+            self.changed=Some(now);self.sweep=false;
+        }
+    }
+    fn visual(&self,now:u64)->ThemeVisual {
+        let Some(t)=self.changed else{return ThemeVisual{gold:self.gold,sweep:if self.gold{1.}else{0.},flash:1.}};
+        let dt=now.saturating_sub(t);
+        let lead=if self.sweep{GOLD_SWEEP_MS}else{0};
+        let sweep=if self.gold {(if self.sweep{dt as f32/GOLD_SWEEP_MS as f32}else{1.}).clamp(0.,1.)}else{0.};
+        let dur=FLASH_PERIOD_MS*if self.gold{3}else{2};
+        let flash=if dt<lead||dt>=lead+dur{1.}else{
+            // Synchronized, smooth dim-and-brighten; never fully hide the gauges.
+            let phase=(dt-lead)%FLASH_PERIOD_MS;
+            1.-0.45*(std::f32::consts::PI*phase as f32/FLASH_PERIOD_MS as f32).sin().powi(2)
+        };
+        ThemeVisual{gold:self.gold,sweep,flash}
+    }
+}
+/// Panel remains flush with the original location when unarmored. Reserve
+/// three additional vertical pixels only while armor is visible.
+pub fn armor_layout(opacity:f32)->(f32,f32,f32){
+    let shift=3.*opacity.clamp(0.,1.);
+    (shift,1076.-shift,3.+shift)
+}
+
+// Armor is a separate native stat, never inferred from health or a fabricated cap.
+#[derive(Default)]
+pub struct Armor { pub visual:f32, pub opacity:f32, target:f32, valid:bool }
+impl Armor {
+    pub fn sample(&mut self, value:Option<f32>, capacity:Option<f32>) {
+        match (value,capacity) {
+            (Some(v),_) if v.is_finite() && v==0. => {self.target=0.;}
+            (Some(v),Some(c)) if v.is_finite() && c.is_finite() && v>0. && c>0. && v<=c+0.01 => {
+                let fraction=(v/c).clamp(0.,1.);
+                if !self.valid || self.opacity==0. {self.visual=fraction;}
+                self.target=fraction;self.valid=true;
+            }
+            _ => {*self=Self::default();}
+        }
+    }
+    pub fn step(&mut self,dt:u64) {
+        if !self.valid {return}
+        let dt=dt.min(100) as f32;
+        self.visual=self.target+(self.visual-self.target)*(-dt/85.).exp();
+        if (self.visual-self.target).abs()<0.002 {self.visual=self.target;}
+        let desired=if self.target>0. || self.visual>0. {1.}else{0.};
+        self.opacity=(desired+(self.opacity-desired)*(-dt/45.).exp()).clamp(0.,1.);
+        if self.opacity<0.005 && desired==0. {*self=Self::default();}
+    }
+}
+#[derive(Default)]
+pub struct Reveal { pub hidden:bool, clear:Option<u64>, start:Option<u64>, ever:bool }
+impl Reveal {
+    pub fn step(&mut self,hard:bool,soft:bool,wheel:bool,now:u64)->f32 {
+        if hard||(soft&&!wheel) {self.hidden=true;self.clear=None;self.start=None;return 0.;}
+        if self.hidden {
+            if now-*self.clear.get_or_insert(now)<250 {return 0.;}
+            self.hidden=false;self.start=Some(now);
+        }
+        if !self.ever {self.ever=true;self.start=Some(now);}
+        let t=self.start.map(|s|((now-s)as f32/160.).min(1.)).unwrap_or(1.);
+        t*t*(3.-2.*t)
+    }
+}
+#[derive(Default)]
+pub struct Latch { pub active:bool,last:u64,clear:Option<u64> }
+impl Latch {
+    pub fn last_evidence(&self)->u64 {self.last}
+    pub fn step(&mut self,evidence:Option<bool>,now:u64,hold:u64,unknown_timeout:u64) {
+        match evidence {
+            Some(true)=>{self.active=true;self.last=now;self.clear=None;}
+            Some(false)=>{if self.active&&now-*self.clear.get_or_insert(now)>=hold {self.active=false;}}
+            None=>{self.clear=None;if self.active&&now.saturating_sub(self.last)>=unknown_timeout {self.active=false;}}
+        }
+    }
+}
+/// Only the dialogue-driven hide is suppressed by an observed mobile-phone task.
+/// Independent pause/menu/inspection/cinematic flags retain their priority.
+#[derive(Default)]
+pub struct DialogueGate { dialogue:Latch, phone:Latch }
+impl DialogueGate {
+    pub fn needs_phone(&self, personal:Option<bool>)->bool {
+        personal==Some(true)||self.dialogue.active||self.phone.active
+    }
+    pub fn step(&mut self, evidence:Option<bool>, phone:Option<bool>, aiming:bool, now:u64) {
+        self.phone.step(phone,now,750,1500);
+        if aiming||self.phone.active {
+            self.dialogue=Latch::default();
+        }else{
+            self.dialogue.step(evidence,now,650,2000);
+        }
+    }
+    pub fn hidden(&self)->bool { self.dialogue.active }
+}
+/// Visibility rule for the known-build HUD component bytes.
+pub fn component_visible(vis:u32,mask:u16,state:u8)->bool {
+    state==2 && mask==0 && (vis&2!=0 || vis&1==0)
+}
+#[cfg(test)] mod tests {
+    use super::*;
+    #[test] fn phone_dialogue_keeps_hud_visible(){
+        let mut d=DialogueGate::default();
+        assert!(!d.needs_phone(Some(false)));
+        assert!(d.needs_phone(Some(true)));
+        d.step(Some(true),Some(true),false,100);
+        assert!(!d.hidden());
+        d.step(Some(true),Some(false),false,225);
+        d.step(Some(true),None,false,350);
+        d.step(Some(true),Some(true),false,475);
+        assert!(!d.hidden());
+        assert!(d.needs_phone(Some(false)));
+        // A dropped phone signal has a brief grace period, not a permanent exemption.
+        d.step(Some(false),Some(false),false,600);
+        d.step(Some(false),Some(false),false,1350);
+        assert!(!d.needs_phone(Some(false)));
+        d.step(Some(true),Some(false),false,1500);
+        assert!(d.hidden());
+    }
+    #[test] fn phone_gate_preserves_dialogue_and_other_hides(){
+        let mut d=DialogueGate::default();
+        d.step(Some(true),None,false,0);
+        assert!(d.hidden()); // Missing phone native retains prior behaviour.
+        d.step(Some(true),Some(true),false,125);
+        assert!(!d.hidden());
+        let mut reveal=Reveal::default();
+        let pause_menu=true;
+        assert_eq!(reveal.step(pause_menu||d.hidden(),false,false,125),0.);
+        assert_eq!(reveal.step(d.hidden(),true,false,250),0.);
+        d.step(Some(true),None,false,1750);
+        assert!(d.hidden()); // Unknown calls expire.
+        d.step(Some(true),Some(false),true,1875);
+        assert!(!d.hidden());
+    }
+
+    #[test] fn armor_absent_zones_and_real_log_values(){
+        let cap=[Some(-1.),Some(150.),Some(-1.),Some(-1.),Some(-1.),Some(-1.)];
+        assert_eq!(armor_capacity(150.,cap),Some(150.));
+        assert_eq!(armor_capacity(140.62,cap),Some(150.));
+        assert_eq!(armor_capacity(90.117355,cap),Some(150.));
+        assert_eq!(armor_capacity(151.,cap),None);
+        assert_eq!(armor_capacity(0.,[Some(-1.);6]),None);
+        assert_eq!(armor_capacity(90.,[None;6]),None);
+        assert_eq!(armor_capacity(90.,[Some(-2.),Some(150.),Some(-1.),Some(-1.),Some(-1.),Some(-1.)]),None);
+        assert_eq!(armor_capacity(200.,[Some(75.),Some(150.),Some(-1.),Some(-1.),Some(-1.),Some(-1.)]),Some(225.));
+    }
+    #[test] fn adrenaline_requires_consumption_and_tracks_effect(){
+        let base=EffectSnapshot{health:Some(130.),stamina:Some(44.2),focus_extra:Some(0.),depletion:Some(1.),recharge:Some(1.)};
+        let boosted=EffectSnapshot{depletion:Some(0.),..base};
+        let mut ad=Adrenaline::default();
+        ad.sample(0,Some(3),base);
+        ad.sample(1000,Some(3),boosted); assert!(!ad.gold);
+        ad.sample(2000,Some(3),base);
+        ad.sample(3000,Some(2),boosted); assert!(ad.gold);
+        ad.sample(15000,Some(2),boosted); assert!(ad.gold);
+        ad.sample(17000,Some(2),base); assert!(!ad.gold);
+        ad.sample(18000,Some(1),base);assert!(ad.gold);
+        ad.sample(23000,Some(1),base);assert!(!ad.gold);
+        ad.sample(24000,Some(5),base);assert!(!ad.gold);
+    }
+    #[test] fn adrenaline_sweep_then_synchronized_pulses(){
+        let mut a=ThemeAnimation::default();
+        assert_eq!(a.visual(0).flash,1.);
+        a.update(1000,true,true);
+        assert_eq!(a.visual(1000).sweep,0.);
+        assert!((a.visual(1130).sweep-0.5).abs()<0.0001);
+        assert_eq!(a.visual(1130).flash,1.);
+        assert_eq!(a.visual(1260).sweep,1.);
+        assert!(a.visual(1485).flash<0.56);
+        assert_eq!(a.visual(2610).flash,1.);
+        a.update(3000,true,true);
+        assert_eq!(a.visual(3001).sweep,1.);
+        assert!(a.visual(3225).flash<0.56);
+        a.update(5000,false,false);
+        assert!(!a.visual(5225).gold);
+        assert!(a.visual(5225).flash<0.56);
+        assert_eq!(a.visual(5900).flash,1.);
+        a.update(6000,false,false);assert_eq!(a.visual(6225).flash,1.);
+    }
+    #[test] fn armor_layout_keeps_gap_and_screen_margin(){
+        for n in 0..=100{
+            let (shift,y,h)=armor_layout(n as f32/100.);
+            assert!((y-(1054.-shift+21.)-1.).abs()<0.001);
+            assert!((y+h-1079.).abs()<0.001);
+        }
+        assert_eq!(armor_layout(1.),(3.,1073.,6.));
+        assert_eq!(armor_layout(0.),(0.,1076.,3.));
+    }
+    #[test] fn armor_real_capacity_and_smooth_drain(){
+        let mut a=Armor::default();
+        a.sample(Some(30.),Some(60.));a.step(100);assert_eq!(a.visual,0.5);assert!(a.opacity>0.);
+        a.sample(Some(12.),Some(60.));a.step(50);assert!(a.visual>0.2 && a.visual<0.5);
+        for _ in 0..30 {a.step(100);}assert_eq!(a.visual,0.2);
+        a.sample(Some(0.),None);for _ in 0..30 {a.step(100);}assert_eq!(a.opacity,0.);assert_eq!(a.visual,0.);
+        a.sample(Some(80.),Some(80.));a.step(100);assert_eq!(a.visual,1.);
+    }
+    #[test] fn armor_invalid_or_missing_capacity_hides(){
+        let mut a=Armor::default();
+        for (v,c) in [(Some(60.),None),(Some(200.),Some(100.)),(Some(f32::NAN),Some(100.)),(Some(20.),Some(0.)),(None,Some(100.))] {
+            a.sample(Some(40.),Some(100.));a.step(100);a.sample(v,c);a.step(100);
+            assert_eq!(a.opacity,0.);assert_eq!(a.visual,0.);
+        }
+    }
+    #[test] fn component_flags(){assert!(component_visible(0,0,2));assert!(component_visible(3,0,2));assert!(!component_visible(1,0,2));assert!(!component_visible(2,1,2));assert!(!component_visible(2,0,1));}
+    #[test] fn no_infinite_hide_on_unknown(){let mut l=Latch::default();l.step(Some(true),10,650,5000);l.step(None,4999,650,5000);assert!(l.active);l.step(None,5010,650,5000);assert!(!l.active);}
+    #[test] fn repeated_flip_and_reveal(){let mut l=Latch::default();let mut r=Reveal::default();for t in (0..4000).step_by(100){l.step(Some(t%800<400),t,850,5000);assert_eq!(r.step(l.active,false,false,t),0.);}l.step(Some(false),4000,850,5000);l.step(Some(false),4850,850,5000);assert_eq!(r.step(l.active,false,false,4850),0.);assert_eq!(r.step(false,false,false,5100),0.);assert_eq!(r.step(false,false,false,5260),1.);}
+    #[test] fn many_boost_samples_never_nan(){let mut g=Gauge::default();for i in 0..10000 {let v=(i%241)as f32/2.;g.update(Some(v),Some(120.),100.,i*50);assert!((0. ..=1.).contains(&g.fill));assert!((0. ..=1.).contains(&g.split));}}
+    #[test] fn boost_drain_monotonic() {let mut g=Gauge::default();let mut last=1.;for (i,v) in [120.,115.,100.,99.,80.,30.,0.].into_iter().enumerate(){g.update(Some(v),Some(120.),100.,i as u64*50);assert!(g.fill<=last+0.0001);last=g.fill;if v<=100.{assert_eq!(g.split,1.);}}}
+    #[test] fn refill_normal_first(){let mut g=Gauge::default();for v in [120.,80.,20.,40.,80.,100.] {g.update(Some(v),Some(120.),100.,0);} assert_eq!(g.fill,1.);assert_eq!(g.split,1.);g.update(Some(110.),Some(120.),100.,50);assert!(g.split<1.);assert_eq!(g.fill,1.);}
+    #[test] fn new_bonus_only(){let mut g=Gauge::default();g.update(Some(100.),Some(100.),100.,0);g.update(Some(120.),Some(120.),100.,50);assert!(g.bonus(50)>0.8);g.update(Some(80.),Some(120.),100.,500);g.update(Some(120.),Some(120.),100.,1000);assert_eq!(g.bonus(1000),0.);}
+    #[test] fn delayed_damage(){let mut g=Gauge::default();let mut d=Damage::default();g.update(Some(100.),Some(100.),100.,0);d.step(&g,0,0);g.update(Some(60.),Some(100.),100.,50);d.step(&g,50,50);assert!(d.visual>0.6&&d.visual<1.&&d.ghost==1.);for t in (100..2000).step_by(50){d.step(&g,50,t);} assert!((d.visual-0.6).abs()<0.003);}
+    #[test] fn menu_wheel_priority_and_fade(){let mut r=Reveal::default();assert_eq!(r.step(true,true,true,0),0.);assert_eq!(r.step(false,true,true,100),0.);assert_eq!(r.step(false,true,true,349),0.);assert_eq!(r.step(false,true,true,350),0.);assert!(r.step(false,true,true,430)>0.);assert_eq!(r.step(false,true,true,510),1.);assert_eq!(r.step(true,false,true,520),0.);}
+    #[test] fn transient_menu_gap(){let mut l=Latch::default();l.step(Some(true),0,650,5000);l.step(Some(false),100,650,5000);l.step(Some(false),600,650,5000);assert!(l.active);l.step(Some(true),650,650,5000);l.step(Some(false),700,650,5000);l.step(Some(false),1350,650,5000);assert!(!l.active);}
+}

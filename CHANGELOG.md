@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0 — Stable
+
+- Complete native Rust rewrite; lower measured script work than Lua 1.3.
+- Better contrast in bright surroundings; separate rounded blue armor gauge.
+- Gold adrenaline sweep and brief synchronized pulses on activation and expiry.
+- Preserved progressive health loss, red loss icons, color-matched recovery, dynamic bonuses and optional heartbeat.
+- Improved visibility handling, including the phone-call exception; menu/inspection/cinematic protection, weapon/item wheel support and reveal fade retained.
+- Removed the temporary performance probe, diagnostic shortcut and periodic diagnostic logging.
+- Streamlined launcher discovery, installation, migration, update verification, safe rollback and uninstall.
+- 18 regression tests and in-game VODKA validation.
+
 ## 1.3 — Stable
 
 - Windows install, update and uninstall utilities.

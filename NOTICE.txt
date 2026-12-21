@@ -1,5 +1,8 @@
-GTA VI Better Vitals 1.3 - Stable: original mod source and textures.
+GTA VI Better Vitals: original mod source and textures; Rust 2.0.0 Stable.
 The read-only UI detector uses the HUD-state layout documented in the
 VODKA/larp source, crates/larp-hle/src/mouselook.rs, for build b99f876b.
 This version is distributed under GPL-3.0; see LICENSE.txt.
 No executable, assets or copyrighted content from the game is included.
+The Windows plugin uses the C ABI described at
+https://github.com/0x000NULL/vicehook/blob/main/docs/PLUGINS.md .
+ViceHook is a separately installed dependency; its binary is not redistributed.

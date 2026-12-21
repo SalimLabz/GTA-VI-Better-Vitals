@@ -1,0 +1,35 @@
+name: Publish 2.0 Stable
+on:
+  push:
+    branches: [main]
+    paths:
+      - downloads/GTA-VI-Better-Vitals-2.0.0-Windows.zip
+      - .github/workflows/publish-v2.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-2.0.0
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify and publish the validated archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset=GTA-VI-Better-Vitals-2.0.0-Windows.zip
+          (cd downloads && sha256sum -c "$asset.sha256")
+          if gh release view v2.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; no files modified."
+            exit 0
+          fi
+          gh release create v2.0.0 "downloads/$asset" "downloads/$asset.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "GTA VI Better Vitals 2.0 - Stable" --notes-file RELEASE-NOTES.md

@@ -1,11 +1,11 @@
 # Troubleshooting
 
-- **Duplicate bars:** Settings → Interface → Player / Vehicle Status → Player Vitals: Off (None). Keep the radar enabled.
-- **No HUD:** check that ViceHook and ViceLua are loaded, then press Page Up once.
-- **Wrong focus capacity:** existing calibration is reused; a fresh installation starts at the observed standard capacity (10). The game does not expose a verified normal focus maximum, so unusual capacities and starting with a boost may require further gameplay observation. Health and stamina use reported native maxima.
-- **Menu visibility:** advanced memory checks activate automatically on compatible builds. Unsupported signatures or severe read stalls use native and clock fallbacks. Some contexts may remain unrecognized.
-- **No heartbeat:** rerun the installer and choose Heartbeat enabled. Audio availability depends on ViceLua.
-- **Update failure:** keep the existing installation. Check your internet connection and the [Releases page](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases). The updater downloads only the named package for the latest stable tag.
-- **Other launchers:** custom selection requires a working ViceLua API 2 scripts directory; compatibility is not guaranteed.
+- **No compatible folder found:** select B and enter the directory containing ViceHook.dll, or a nearby launcher root. Install ViceHook separately if missing.
+- **Duplicate bars:** disable Player Vitals in Settings → Interface → Player / Vehicle Status. Leave the minimap enabled.
+- **HUD absent:** press Page Up once, check ViceHook.log for the Better Vitals loading line, and confirm the supported game build. Other launchers are not runtime-verified.
+- **Unexpected HUD hiding or flicker:** include the situation (menu, phone call, cutscene, interaction, wheel), how to reproduce it, and ideally a short clip. The mod uses context detection, not a fully synchronized native radar state.
+- **Armor/adrenaline:** armor is hidden if its maximum cannot be safely determined. Adrenaline gold follows observed consumption and correlated stats; an effect already active on startup may not be recognized.
+- **Update failure:** use a fresh official archive, close the game and launcher, and retry. Checksums and backups protect existing installations. If installing manually, preserve the calibration and settings.
+- **Old Lua edition:** run the 2.0 installer to migrate recognized files; do not activate both editions.
 
-Use in Story Mode only. Backups are retained outside the active scripts directory.
+[Report an issue](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose).

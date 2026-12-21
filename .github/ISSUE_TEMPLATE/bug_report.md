@@ -1,22 +1,26 @@
 ---
 name: Bug report
-about: Report a reproducible HUD issue
+about: Report a Better Vitals problem
 title: ''
-labels: bug
+labels: ''
 assignees: ''
 ---
 
-**Version and edition:** 1.3, Heartbeat / Silent
-
-**Environment:** VODKA, ViceHook, game build; other active mods
+**Version / launcher / game build**
+- Better Vitals:
+- Launcher and version:
+- ViceHook version:
+- Game build:
 
 **What happened?**
 
-**Steps to reproduce:**
+**Expected behavior**
 
-**Expected behavior:**
+**Steps to reproduce**
+1. 
+2. 
 
-**Real FPS with HUD on/off (if relevant):**
+**Log / footage**
+Paste relevant ViceHook log lines (redact personal paths) or attach a short video/screenshot.
 
-**Relevant redacted log or screenshot:**  
-Do not attach saves, game binaries or private information.
+**Other mods / settings**

@@ -1,6 +1,7 @@
-store.json
+/target/
+/preview_states
+/preview_states.exe
+/states.csv
 *.log
-__pycache__/
-*.pyc
-.DS_Store
-Thumbs.db
+/calibration.txt
+/settings.ini
