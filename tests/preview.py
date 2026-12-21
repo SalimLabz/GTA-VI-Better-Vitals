@@ -60,9 +60,9 @@ bold=ImageFont.truetype(fontpath,22)
 def draw():
     out=Image.new("RGB",(1244,280),"#171c23")
     d=ImageDraw.Draw(out)
-    d.text((20,12),"Jeu — GTA VI Better Vitals 1.2",font=bold,fill="#e1e9e5")
+    d.text((20,12),"Jeu — ViceHUD visible (design 0.6.24 inchangé)",font=bold,fill="#e1e9e5")
     out.paste(render([.85,1,.75],(49,62,54),splits=(1,.72,1)),(20,45))
     d.text((20,148),"Menu détecté — affichage et alerte sonore désactivés",font=bold,fill="#e1e9e5")
     d.rectangle((20,180,1223,263),fill="#30343e")
     return out
-draw().save(root.parent/'GTA-VI-Better-Vitals-1.2-preview.png')
+draw().save(root.parent/'ViceHUD-0.6.28-preview.png')

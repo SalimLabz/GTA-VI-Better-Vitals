@@ -141,7 +141,7 @@ local function pulseColor()
  for i=2,5 do assert(heart[i]==icon[i],"warning must cover the entire heart") end
  for _,r in ipairs(images) do
   if textures[r[1]]=="track.png" or textures[r[1]]=="panel.png" then
-   assert(r[6]==getImage("panel.png")[6],"outline and track must not follow the health pulse")
+   assert(r[6]==1,"outline and track must remain unchanged")
   end
  end
  return fill[6]
@@ -436,27 +436,6 @@ events.menu_opened(); assert(#advance(0)==0)
 events.menu_closed(); advance(50); assertLayout()
 camera_available=false; advance(50); assertLayout()
 vh.game_time=nil; advance(500); assertLayout()
--- Reappearance fade: common multiplier, no pop or geometry shift.
-advance(200); assertLayout()
-local stablePanel,stableIcon=getImage("panel.png"),getImage("health_icon.png")
-assert(stablePanel[6]==1 and stableIcon[6]==1)
-events.menu_opened(); assert(#advance(0)==0)
-events.menu_closed(); advance(50); assertLayout()
-local p0=getImage("panel.png")[6]
-assert(p0>0 and p0<0.3)
-assert(math.abs(getImage("health_icon.png")[6]-p0)<1e-8)
-advance(40); local p1=getImage("panel.png")[6]
-assert(p1>p0 and p1<1)
-for j=2,5 do assert(getImage("panel.png")[j]==stablePanel[j]) end
--- Hiding during fade is immediate and restarts the full fade on return.
-events.menu_opened(); assert(#advance(10)==0)
-advance(1000); assert(#images==0)
-events.menu_closed(); advance(50)
-assert(math.abs(getImage("panel.png")[6]-p0)<1e-8)
-advance(80); assert(getImage("panel.png")[6]>p1 and getImage("panel.png")[6]<1)
-advance(80); assert(getImage("panel.png")[6]==1)
-advance(200); assert(getImage("panel.png")[6]==1)
-print("PASS REAPPEAR: whole HUD fade, immediate hide, no geometry change, restart")
 -- Regression check: the expensive path is removed, even when the API
 -- exists. Run 600 simulated game frames with the trap armed.
 local memory_calls=0
@@ -521,13 +500,7 @@ interactionState=0; itemInteraction=true
 for i=1,100 do advance(65); assert(#images==0,"active item task must keep inspection hidden") end
 interactionState=0x949C9049; frames(5); assert(#images==0)
 itemInteraction=false; interactionState=0
-local firstReturn
-for i=1,18 do
- advance(65)
- if not firstReturn and #images>0 then firstReturn=getImage("panel.png")[6] end
-end
-assert(firstReturn and firstReturn>0 and firstReturn<0.3,"inspection exit must fade")
-assertLayout()
+frames(18); assertLayout()
 -- Generic item tasks alone never start an inspection.
 itemInteraction=true; interactionState=123
 frames(20); assertLayout()
@@ -592,8 +565,8 @@ frames(32); assertLayout()
 camera_available=true
 keys.F12(); frames(30); assertLayout()
 local diag=table.concat(log," ")
-assert(diag:find("GTA VI Better Vitals DIAG 1 DEBUT",1,true) and diag:find("GTA VI Better Vitals DIAG 1 FIN",1,true))
-assert(diag:find("GTA VI Better Vitals DIAG 1 CONTEXTE type_ped=number ped_valide=true objet=false",1,true))
+assert(diag:find("ViceHUD DIAG 1 DEBUT",1,true) and diag:find("ViceHUD DIAG 1 FIN",1,true))
+assert(diag:find("ViceHUD DIAG 1 CONTEXTE type_ped=number ped_valide=true objet=false",1,true))
 print("PASS DIAG: quick context, common HUD visibility and disappearance")
 -- Weapon wheel and inventory are the same quick-select component.
 visible(0x2C790E9C,true); frames(32); assertLayout()
@@ -658,8 +631,8 @@ vh.mem_read=fast
 opaquePed={handle=ped}
 itemInteraction,camera_available,interactionState=true,true,nil
 keys.F12(); frames(30); assertLayout()
-assert(table.concat(log," "):find("GTA VI Better Vitals DIAG 2 FIN",1,true),"diagnostic works after FPS protection")
-assert(table.concat(log," "):find("GTA VI Better Vitals DIAG 2 CONTEXTE type_ped=table ped_valide=true objet=true",1,true))
+assert(table.concat(log," "):find("ViceHUD DIAG 2 FIN",1,true),"diagnostic works after FPS protection")
+assert(table.concat(log," "):find("ViceHUD DIAG 2 CONTEXTE type_ped=table ped_valide=true objet=true",1,true))
 assert(table.concat(log," "):find("etat_objet=123",1,true))
 assert(table.concat(log," "):find("fov_rendu=40",1,true))
 assert(reads==slow,"quick diagnostic must not read memory when guard stopped")
@@ -679,7 +652,6 @@ vh.draw.text=nil; advance(50); assert(#images>0 and #labels==0)
 keys.PAGEUP(); assert(#advance(0)==0)
 keys.PAGEUP(); assert(#advance(0)==0)
 advance(1600); assert(#images>0)
-advance(160) -- allow the return fade to finish before checking full-intensity audio pulse
 -- Audio API simulated with explicit IDs, gains, and calls.
 local plays, gains, stops, serial = {},{}, {},0
 vh.audio={

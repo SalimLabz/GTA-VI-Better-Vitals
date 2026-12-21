@@ -89,16 +89,6 @@ events.menu_opened(); assert(#advance(0)==0)
 events.menu_closed(); advance(50); assertLayout()
 camera_available=false; advance(50); assertLayout()
 vh.game_time=nil; advance(500); assertLayout()
--- Fallback rectangles keep RGB and fade their packed alpha channel.
-advance(200); local normal=rects[1][5]
-events.menu_opened(); assert(#advance(0)==0)
-events.menu_closed(); advance(50); assertLayout()
-local first=rects[1][5]
-assert((first & 0xFFFFFF00)==(normal & 0xFFFFFF00))
-assert((first & 255)>0 and (first & 255)<(normal & 255))
-advance(80); assert((rects[1][5] & 255)>(first & 255))
-advance(80); assert(rects[1][5]==normal)
-print("PASS REAPPEAR FALLBACK: RGB preserved and alpha restored")
 -- text fallback for older overlay backends
 vh.draw.text=nil; advance(50); assert(#rects>0 and #labels==0)
 keys.PAGEUP(); assert(#advance(0)==0)
