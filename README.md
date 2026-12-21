@@ -30,6 +30,8 @@ A compact Story Mode HUD beneath the minimap, with responsive vitals, subtle ani
 |---|---|
 | ![Boost animation](media/boost.gif) | ![Critical health animation](media/critical.gif) |
 
+![Icon feedback — red on depletion, matching gauge colors on recovery](media/icon-feedback.gif)
+
 [Heartbeat preview](media/heartbeat-preview.mp3?raw=true) · [HUD return animation](media/reappear.gif)
 
 ## Gameplay
