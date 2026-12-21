@@ -1,6 +1,30 @@
 # HUD gallery — 2.0 Stable
 
-These independently looping illustrations are rendered using the shipped textures and Rust state logic. They are not gameplay footage. Actual gameplay recordings will be added to this gallery separately.
+## In-game footage — 2.0 Stable
+
+Recorded in Story Mode with the Rust build. These are trimmed, silent loops taken from actual gameplay, with radar and HUD close-ups. The game's own visuals and language settings are unchanged.
+
+| Free roam | Armor equipped |
+|---|---|
+| ![Free roam](../media/gameplay-v2/free-roam.jpg) | ![Armor gameplay](../media/gameplay-v2/armor-gameplay.jpg) |
+
+| State | Actual gameplay |
+|---|---|
+| Sprinting and stamina recovery | ![Stamina feedback](../media/gameplay-v2/stamina.webp) |
+| Focus depletion and recovery | ![Focus feedback](../media/gameplay-v2/focus.webp) |
+| Armor taking damage | ![Armor depletion](../media/gameplay-v2/armor-damage.webp) |
+| Health recovery after consuming an item | ![Health recovery](../media/gameplay-v2/health-recovery.webp) |
+| Consumable bonus and surplus feedback | ![Bonus pickup](../media/gameplay-v2/boost-pickup.webp) |
+| Adrenaline activation | ![Gold sweep and pulse](../media/gameplay-v2/adrenaline-on.webp) |
+| Adrenaline active and wearing off | ![Adrenaline duration](../media/gameplay-v2/adrenaline-duration.webp) |
+| Adrenaline expiry — close-up | ![Return to normal colors](../media/gameplay-v2/adrenaline-off.webp) |
+| HUD hiding on pause | ![Pause menu](../media/gameplay-v2/pause-hide.webp) |
+
+![Golden vitals during adrenaline](../media/gameplay-v2/adrenaline-gameplay.jpg)
+
+## Animated HUD state illustrations
+
+These independently looping illustrations are rendered using the shipped textures and Rust state logic. They are not gameplay footage; they isolate each visual effect for easier viewing.
 
 | State | Preview |
 |---|---|

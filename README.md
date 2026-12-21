@@ -26,6 +26,16 @@ A compact Story Mode, GTA V inspired HUD beneath the minimap, with responsive vi
 - **Optional heartbeat:** critical-health double heartbeat and visual warning; choose Silent during setup.
 - **Automatic setup:** launcher discovery, safe migration, updates and uninstall. No startup notifications or performance probe.
 
+## In-game footage
+
+<img src="media/gameplay-v2/free-roam.jpg" alt="Better Vitals 2.0 under the minimap during free roam" width="720">
+
+| Armor in combat | Adrenaline activation |
+|---|---|
+| ![Actual gameplay — armor strip](media/gameplay-v2/armor-damage.webp) | ![Actual gameplay — gold adrenaline transition](media/gameplay-v2/adrenaline-on.webp) |
+
+[Watch all nine gameplay loops](docs/GALLERY.md#in-game-footage--20-stable).
+
 ## Animated previews
 
 *Illustrative previews generated from the 2.0 textures and Rust state machine, not in-game footage.*
