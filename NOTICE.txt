@@ -1,0 +1,5 @@
+GTA VI Better Vitals 1.2 - Stable (formerly ViceHUD): original mod source and textures.
+The read-only UI detector uses the HUD-state layout documented in the
+VODKA/larp source, crates/larp-hle/src/mouselook.rs, for build b99f876b.
+This version is distributed under GPL-3.0; see LICENSE.txt.
+No executable, assets or copyrighted content from the game is included.

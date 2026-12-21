@@ -1,0 +1,12 @@
+Audio asset: heartbeat.wav
+Source: Human heart beating at 61 bpm (Cc-by-3.0).ogg
+Original recording by Benboncan (Freesound).
+Source page: https://commons.wikimedia.org/wiki/File:Human_heart_beating_at_61_bpm_(Cc-by-3.0).ogg
+Original recording: https://freesound.org/people/Benboncan/sounds/62912/
+License: Creative Commons Attribution 3.0 Unported
+https://creativecommons.org/licenses/by/3.0/
+Modifications: isolated two valve-closure sounds from one genuine double heartbeat, shortened the gap and left silence between them, filtered low rumble,
+equalized and dynamically compressed only inside the two isolated impacts for audibility in game, added edge fades, converted to mono 44.1 kHz PCM.
+This audio asset is provided under CC BY 3.0.
+No game audio or proprietary sound asset was used. The attribution does not
+imply endorsement of GTA VI Better Vitals by the original author.
