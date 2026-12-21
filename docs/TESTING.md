@@ -21,6 +21,7 @@ The Lua HUD-off capture completed; the Rust HUD-off capture did not produce a fi
 - 18 pure Rust regression tests passed (boosts, health trail, armor, adrenaline, visibility, phone dialogue exemption).
 - Windows x64 optimized release compiled; exact phone-fix build subsequently validated in gameplay on VODKA.
 - Installer fixtures on PowerShell tested discovery, invalid inputs, migration, settings preservation, uninstall, simulated checksums and rollback.
+- The 2.0.0 public release was retrieved using the actual updater download routine; archive SHA-256, version and every payload checksum passed verification. File replacement on Windows remains covered by fixture tests.
 - Other launchers and builds remain unverified in-game.
 
 To help reproduce a bug, share the launcher/version, mod version, game build, context, reproduction steps and relevant ViceHook log excerpts. Remove personal paths before posting. [Open an issue](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose).
