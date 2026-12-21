@@ -9,7 +9,7 @@
 ![Windows](https://img.shields.io/badge/platform-Windows%20x64-65BFAE?style=flat-square)
 ![License](https://img.shields.io/badge/license-GPL--3.0-EC82AD?style=flat-square)
 
-**[Download 2.0 Stable](https://github.com/SalimLabz/GTA-VI-Better-Vitals/raw/main/downloads/GTA-VI-Better-Vitals-2.0.0-Windows.zip)** · [Releases](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose)
+**[Download 2.0 Stable](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v2.0.0/GTA-VI-Better-Vitals-2.0.0-Windows.zip)** · [Releases](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose)
 
 </div>
 
@@ -51,7 +51,7 @@ Lua 1.3 and the Rust 2.0 test build were compared in-game using 60-second HUD-on
 **Requirements:** Windows x64, ViceHook 0.18.0+, supported game build 1.0.2.1 (b99f876b). VODKA is gameplay-tested; other compatible launcher locations can be selected but are not yet gameplay-verified.
 
 1. Close the game and launcher.
-2. [Download the Windows ZIP](https://github.com/SalimLabz/GTA-VI-Better-Vitals/raw/main/downloads/GTA-VI-Better-Vitals-2.0.0-Windows.zip) and extract all files.
+2. [Download the Windows ZIP](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v2.0.0/GTA-VI-Better-Vitals-2.0.0-Windows.zip) and extract all files.
 3. Double-click **Install GTA VI Better Vitals.cmd**.
 4. Choose the detected launcher (or enter its ViceHook folder), select Heartbeat or Silent, and confirm.
 5. Start Story Mode.
@@ -72,7 +72,7 @@ Lua 1.3 and the Rust 2.0 test build were compared in-game using 60-second HUD-on
 | Update | Close the game and run **Update GTA VI Better Vitals.cmd**. It checks stable GitHub releases, verifies the download and preserves settings. |
 | Uninstall | Close the game and run **Uninstall GTA VI Better Vitals.cmd**. It backs up and removes only Better Vitals files. Re-enable Player Vitals in the game's settings. |
 
-Keep the extracted package together. [Installation details](INSTALLATION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+Upgrading from Lua 1.x? Download the 2.0 ZIP and use its new installer; it migrates the recognized old files. Keep the extracted 2.0 package together. [Installation details](INSTALLATION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ## Developers & community
 
