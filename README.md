@@ -32,7 +32,7 @@ A compact Story Mode, GTA V inspired HUD beneath the minimap, with responsive vi
 
 | Armor in combat | Adrenaline activation |
 |---|---|
-| ![Actual gameplay — armor strip](media/gameplay-v2/armor-damage.webp) | ![Actual gameplay — gold adrenaline transition](media/gameplay-v2/adrenaline-on.webp) |
+| ![Actual gameplay — armor strip](media/gameplay-v2/armor-damage-hq.webp) | ![Actual gameplay — gold adrenaline transition](media/gameplay-v2/adrenaline-on-hq.webp) |
 
 [Watch all nine gameplay loops](docs/GALLERY.md#in-game-footage--20-stable).
 

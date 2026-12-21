@@ -10,15 +10,15 @@ Recorded in Story Mode with the Rust build. These are trimmed, silent loops take
 
 | State | Actual gameplay |
 |---|---|
-| Sprinting and stamina recovery | ![Stamina feedback](../media/gameplay-v2/stamina.webp) |
-| Focus depletion and recovery | ![Focus feedback](../media/gameplay-v2/focus.webp) |
-| Armor taking damage | ![Armor depletion](../media/gameplay-v2/armor-damage.webp) |
-| Health recovery after consuming an item | ![Health recovery](../media/gameplay-v2/health-recovery.webp) |
-| Consumable bonus and surplus feedback | ![Bonus pickup](../media/gameplay-v2/boost-pickup.webp) |
-| Adrenaline activation | ![Gold sweep and pulse](../media/gameplay-v2/adrenaline-on.webp) |
-| Adrenaline active and wearing off | ![Adrenaline duration](../media/gameplay-v2/adrenaline-duration.webp) |
-| Adrenaline expiry — close-up | ![Return to normal colors](../media/gameplay-v2/adrenaline-off.webp) |
-| HUD hiding on pause | ![Pause menu](../media/gameplay-v2/pause-hide.webp) |
+| Sprinting and stamina recovery | ![Stamina feedback](../media/gameplay-v2/stamina-hq.webp) |
+| Focus depletion and recovery | ![Focus feedback](../media/gameplay-v2/focus-hq.webp) |
+| Armor taking damage | ![Armor depletion](../media/gameplay-v2/armor-damage-hq.webp) |
+| Health recovery after consuming an item | ![Health recovery](../media/gameplay-v2/health-recovery-hq.webp) |
+| Consumable bonus and surplus feedback | ![Bonus pickup](../media/gameplay-v2/boost-pickup-hq.webp) |
+| Adrenaline activation | ![Gold sweep and pulse](../media/gameplay-v2/adrenaline-on-hq.webp) |
+| Adrenaline active and wearing off | ![Adrenaline duration](../media/gameplay-v2/adrenaline-duration-hq.webp) |
+| Adrenaline expiry — close-up | ![Return to normal colors](../media/gameplay-v2/adrenaline-off-hq.webp) |
+| HUD hiding on pause | ![Pause menu](../media/gameplay-v2/pause-hide-hq.webp) |
 
 ![Golden vitals during adrenaline](../media/gameplay-v2/adrenaline-gameplay.jpg)
 
