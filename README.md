@@ -43,7 +43,7 @@ A compact Story Mode HUD beneath the minimap, with responsive vitals, subtle ani
 
 ## Installation
 
-**Requirements:** VODKA with ViceHook 0.18.0+ and ViceLua API 2 (tested baseline: VODKA 0.8.1, game build b99f876b). Other compatible launchers can be selected manually.
+**Requirements:** VODKA with **ViceHook 0.18.0+ and ViceLua API 2** (tested baseline: VODKA 0.8.1, game build b99f876b). Other compatible launchers can be selected manually.
 
 1. Close the game and launcher.
 2. Download and extract the ZIP.
