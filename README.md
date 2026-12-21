@@ -13,7 +13,7 @@
 
 </div>
 
-A compact Story Mode HUD beneath the minimap, with responsive vitals, subtle animations and optional heartbeat audio.
+A compact Story Mode, GTA V inspired HUD beneath the minimap, with responsive vitals, subtle animations and optional heartbeat audio.
 
 ## What's new in 2.0
 
@@ -48,7 +48,7 @@ Lua 1.3 and the Rust 2.0 test build were compared in-game using 60-second HUD-on
 
 ## Installation
 
-**Requirements:** Windows x64, ViceHook 0.18.0+, supported game build 1.0.2.1 (b99f876b). VODKA is gameplay-tested; other compatible launcher locations can be selected but are not yet gameplay-verified.
+**Requirements:** **ViceHook 0.18.0+**, supported game build 1.0.2.1 (b99f876b). VODKA is gameplay-tested; other compatible launcher locations can be selected but are not yet gameplay-verified.
 
 1. Close the game and launcher.
 2. [Download the Windows ZIP](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v2.0.0/GTA-VI-Better-Vitals-2.0.0-Windows.zip) and extract all files.
