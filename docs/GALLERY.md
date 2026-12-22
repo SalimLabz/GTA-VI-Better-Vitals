@@ -46,13 +46,4 @@ These independently looping illustrations are rendered using the shipped texture
 
 [Listen to heartbeat audio](../media/heartbeat-preview.mp3?raw=true).
 
-## Earlier gameplay captures (1.x)
-
-Retained for reference; these show the previous Lua edition, not the current 2.0 appearance.
-
-| Free roam | Focus |
-|---|---|
-| ![Gameplay](../media/gameplay.jpg) | ![Focus](../media/focus.jpg) |
-| ![Minimap close-up](../media/radar-gameplay.png) | ![Focus close-up](../media/radar-focus.png) |
-
 [Back to README](../README.md)
