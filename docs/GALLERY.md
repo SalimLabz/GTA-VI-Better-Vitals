@@ -18,9 +18,8 @@ Recorded in Story Mode with the Rust build. These are trimmed, silent loops take
 | Adrenaline activation | ![Gold sweep and pulse](../media/gameplay-v2/adrenaline-on-hq.webp) |
 | Adrenaline active and wearing off | ![Adrenaline duration](../media/gameplay-v2/adrenaline-duration-hq.webp) |
 | Adrenaline expiry — close-up | ![Return to normal colors](../media/gameplay-v2/adrenaline-off-hq.webp) |
-| HUD hiding on pause | ![Pause menu](../media/gameplay-v2/pause-hide-hq.webp) |
+| HUD hiding when necessary | ![Pause menu](../media/gameplay-v2/pause-hide-hq.webp) |
 
-![Golden vitals during adrenaline](../media/gameplay-v2/adrenaline-gameplay.jpg)
 
 ## Animated HUD state illustrations
 
