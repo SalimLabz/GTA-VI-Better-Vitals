@@ -9,7 +9,7 @@
 ![Windows](https://img.shields.io/badge/platform-Windows%20x64-65BFAE?style=flat-square)
 ![License](https://img.shields.io/badge/license-GPL--3.0-EC82AD?style=flat-square)
 
-**[Download 2.0 Stable](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v2.0.0/GTA-VI-Better-Vitals-2.0.0-Windows.zip)** · [Releases](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose)
+**[Download 2.0 Stable](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v2.0.0/GTA-VI-Better-Vitals-2.0.0-Windows.zip)** · **[Download 2.1.0 Preview](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/tag/v2.1.0)** · [Releases](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose)
 
 </div>
 
