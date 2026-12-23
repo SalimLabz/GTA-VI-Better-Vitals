@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — Radar Preview
+
+- Better Vitals now follows the game's radar visibility through `IS_RADAR_HIDDEN`.
+- The weapon and item wheel remains the sole exception to radar-based hiding.
+- Replaced the separate menu, dialogue, inspection and cinematic visibility rules, including the phone and aiming exceptions.
+- Removed the independent HUD reveal fade. Synchronization with native radar fades still needs in-game validation.
+- Native vitals must still be turned off manually in the game's interface settings.
+
+**Status:** source preview. Windows build and in-game validation pending.
+
 ## 2.0.0 — Stable
 
 - Complete native Rust rewrite; lower measured script work than Lua 1.3.
