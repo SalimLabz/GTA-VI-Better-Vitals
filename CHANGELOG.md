@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Radar Preview
+## 2.1.0 — Radar Update
 
 - Better Vitals now follows the game's radar visibility through `IS_RADAR_HIDDEN`.
 - The weapon and item wheel remains the sole exception to radar-based hiding.
@@ -8,7 +8,9 @@
 - Removed the independent HUD reveal fade. Synchronization with native radar fades still needs in-game validation.
 - Native vitals must still be turned off manually in the game's interface settings.
 
-**Status:** source preview. Windows build and in-game validation pending.
+Windows x64 build and simulated 2.0.0 → 2.1.0 upgrade verified. In-game radar and wheel behavior is pending validation.
+
+[Windows test installer](https://github.com/SalimLabz/GTA-VI-Better-Vitals/actions/runs/51460651410/artifacts/17716857169)
 
 ## 2.0.0 — Stable
 
