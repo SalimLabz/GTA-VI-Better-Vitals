@@ -10,7 +10,7 @@
 
 Windows x64 build and simulated 2.0.0 → 2.1.0 upgrade verified. In-game radar and wheel behavior is pending validation.
 
-[Windows test installer](https://github.com/SalimLabz/GTA-VI-Better-Vitals/actions/runs/51460651410/artifacts/17716857169)
+[Windows test installer](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/tag/v2.1.0)
 
 ## 2.0.0 — Stable
 
