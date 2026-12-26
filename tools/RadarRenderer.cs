@@ -1,4 +1,4 @@
-// Better Vitals 2.2.7. Independent, click-through Windows HUD.
+// Better Vitals 2.2.8. Independent, click-through Windows HUD.
 // Only reads pixels of the foreground game and our own named shared mailbox.
 // No injection, no game writes, no hooks, no saved captures, no network.
 using System;
@@ -37,6 +37,7 @@ internal static class RadarRenderer {
  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h,IntPtr dc);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int cmd);
  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int ht,uint flags);
  [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h,IntPtr dst,ref PT pos,ref PT size,IntPtr src,ref PT at,uint key,ref BLEND blend,uint flags);
@@ -116,7 +117,15 @@ internal static class RadarRenderer {
            WhiteFrac(p,960,98,1048,104)>.78&&WhiteFrac(p,960,122,1048,128)>.78;
   return key&&tab;
  }
- static bool ShouldDraw(int flags,int state,bool wheelCue){if((flags&(On|External))!=(On|External)||(flags&Hard)!=0)return false;
+ // Four straight, bright borders of the selected station card, independent of station logo or text.
+ static bool RadioWhite(byte[] p,int x,int y){int i=(y*TW+x)*4;int b=p[i],g=p[i+1],r=p[i+2];return Math.Min(Math.Min(b,g),r)>=160&&Math.Max(Math.Max(b,g),r)-Math.Min(Math.Min(b,g),r)<40;}
+ static bool RadioEdge(byte[] p,bool horizontal,int start,int end,int lo,int hi){
+  for(int j=start;j<end;j++){int n=0;for(int i=lo;i<hi;i++)if(horizontal?RadioWhite(p,i,j):RadioWhite(p,j,i))n++;
+   if(n*100>75*(hi-lo))return true;}return false;
+ }
+ static bool RadioCue(byte[] p){return RadioEdge(p,true,8,18,90,190)&&RadioEdge(p,true,120,133,90,190)&&RadioEdge(p,false,78,89,18,122)&&RadioEdge(p,false,192,204,18,122);}
+ // Radio has absolute precedence over a stale weapon-wheel flag.
+ static bool ShouldDraw(int flags,int state,bool wheelCue){if((flags&(On|External))!=(On|External)||(flags&Hard)!=0||state==3)return false;
   if((flags&Wheel)!=0||wheelCue)return true;
   if(state==2)return true;if(state==1)return false;return (flags&Soft)==0;
  }
@@ -135,11 +144,14 @@ internal static class RadarRenderer {
   return StretchBlt(s.DC,0,0,s.W,s.H,screen,p.x+(x*w+960)/1920,p.y+(y*h+540)/1080,(rw*w+960)/1920,(rh*h+540)/1080,0x00CC0020)&&GdiFlush();
  }
  static int SelfTest(string dir){
-  int f=On|External;if(!ShouldDraw(f,2,false)||ShouldDraw(f,1,false)||!ShouldDraw(f|Wheel,1,false)||ShouldDraw(f|Hard|Wheel,2,true)||!ShouldDraw(f,1,true))return 2;
+  int f=On|External;if(ShouldDraw(f|Wheel,3,true)||ShouldDraw(f,3,false)||!ShouldDraw(f,2,false)||ShouldDraw(f,1,false)||!ShouldDraw(f|Wheel,1,false)||ShouldDraw(f|Hard|Wheel,2,true)||!ShouldDraw(f,1,true))return 2;
   var s=new Stable();if(s.Push(1)!=0||s.Push(2)!=0||s.Push(2)!=2||s.Push(1)!=2||s.Push(1)!=1||s.Push(2)!=1||s.Push(2)!=2)return 3;
   var p=new byte[RW*RH*4];var top=new byte[TW*TH*4];if(Detect(p,top)!=0)return 4;
   for(int y=20;y<188;y++)for(int x=33;x<334;x++)for(int k=0;k<3;k++)p[(y*RW+x)*4+k]=70;
   if(Detect(p,top)!=2)return 5;Array.Clear(p,0,p.Length);top[2]=80;if(Detect(p,top)!=1)return 6;
+  Array.Clear(top,0,top.Length);if(RadioCue(top))return 13;
+  for(int y=12;y<=127;y++)for(int x=82;x<=197;x++)if(y==12||y==127||x==82||x==197)for(int k=0;k<3;k++)top[(y*TW+x)*4+k]=230;
+  if(!RadioCue(top))return 14;Array.Clear(top,0,top.Length);
   using(Bitmap sample=new Bitmap(4,4)){using(var g=Graphics.FromImage(sample))g.Clear(Color.Red);using(var dest=new Bitmap(370,65,PixelFormat.Format32bppPArgb)){
    var frame=new Frame{count=1};frame.items[0]=new Draw{id=0,x=34,y=1054,w=40,h=20,a=.5f};Paint(dest,new[]{sample},frame,1,1);var c=dest.GetPixel(45,45);if(c.R<220||c.A<115||c.A>140)return 7;}}
   using(Surface dib=new Surface(IntPtr.Zero,370,65))using(Bitmap tile=new Bitmap(4,4)){
@@ -147,7 +159,7 @@ internal static class RadarRenderer {
    Paint(dib.Image,new[]{tile},frame,1,1);int idx=(45*370+45)*4;int red=Marshal.ReadByte(dib.Bits,idx+2),alpha=Marshal.ReadByte(dib.Bits,idx+3);
    if(red<115||red>140||alpha<115||alpha>140)return 8;
   }
-  string name="Local\\BV227SelfTest-"+Guid.NewGuid().ToString("N");
+  string name="Local\\BV228SelfTest-"+Guid.NewGuid().ToString("N");
   using(var map=MemoryMappedFile.CreateNew(name,Words*4))using(var v=map.CreateViewAccessor()){
    v.Write(0,Magic);v.Write(4,1);v.Write(8,123);v.Write(12,On|External);v.Write(16,1);
    v.Write(32,0);v.Write(36,34f);v.Write(40,1054f);v.Write(44,40f);v.Write(48,20f);v.Write(52,.5f);
@@ -159,12 +171,12 @@ internal static class RadarRenderer {
  }
  [STAThread] static int Main(string[] args){
   try{if(args.Length>0&&args[0]=="--selftest")return SelfTest(args.Length>1?args[1]:null);
-   if(args.Length!=4)return 1;int pid=int.Parse(args[0]);bool external=args[3]=="1";SetProcessDPIAware();
+   if(args.Length!=4)return 1;int pid=int.Parse(args[0]);bool external=args[3]=="1";SetProcessDPIAware();try{File.WriteAllText(Path.Combine(args[2],"renderer.log"),"Better Vitals 2.2.8"+Environment.NewLine);}catch{}
    using(Process parent=Process.GetProcessById(pid))using(Mail mail=new Mail(args[1])){IntPtr screen=GetDC(IntPtr.Zero);if(screen==IntPtr.Zero)return 1;
     Layer layer=null;Surface output=null;Bitmap[] art=null;bool ready=false,shown=false;
     try{using(Surface radar=new Surface(screen,RW,RH))using(Surface top=new Surface(screen,TW,TH)){
      if(external){try{art=Load(args[2]);layer=new Layer();var handle=layer.Handle;ready=handle!=IntPtr.Zero;}catch{if(layer!=null)layer.Dispose();layer=null;ready=false;}}
-     var pixels=new byte[RW*RH*4];var header=new byte[TW*TH*4];var stable=new Stable();Frame current=new Frame(),scratch=new Frame();int lastSeq=-1,lastX=0,lastY=0,lastW=0,lastH=0,slow=0;bool wheelCue=false,wasWheel=false;uint wheelUntil=0;int wheelSeen=0;
+     var pixels=new byte[RW*RH*4];var header=new byte[TW*TH*4];var stable=new Stable();Frame current=new Frame(),scratch=new Frame();int lastSeq=-1,lastX=0,lastY=0,lastW=0,lastH=0,slow=0;bool wheelCue=false,wasWheel=false;uint wheelUntil=0,radioUntil=0;int wheelSeen=0;string priorLog="";int logCount=0;
      while(!parent.HasExited&&!mail.Stop){
       var timer=Stopwatch.StartNew();Application.DoEvents();
       IntPtr h=GetForegroundWindow();uint owner=0;RECT r;PT pos=new PT(0,0);GetWindowThreadProcessId(h,out owner);
@@ -172,16 +184,20 @@ internal static class RadarRenderer {
       // definite assignment for C# compiler, recapture the rect only for the valid foreground window
       r=new RECT();if(game)game=GetClientRect(h,out r);int w=r.r-r.l,ht=r.b-r.t;
       bool geometry=game&&w>=960&&ht>=540&&w<=7680&&ht<=4320&&Math.Abs(w*9-ht*16)<32;
-      int raw=0;bool cue=false;
+      int raw=0;bool cue=false,radio=false;
       if(geometry&&Capture(screen,radar,pos,w,ht,0,865,370,195)&&Capture(screen,top,pos,w,ht,820,20,280,160)){
        Marshal.Copy(radar.Bits,pixels,0,pixels.Length);Marshal.Copy(top.Bits,header,0,header.Length);
-       raw=Detect(pixels,header);cue=raw!=2&&WheelCue(header);
+       raw=Detect(pixels,header);radio=RadioCue(header);cue=!radio&&raw!=2&&WheelCue(header);
       }
-      if(timer.ElapsedMilliseconds>100){raw=0;cue=false;slow++;}else slow=0;
+      if(timer.ElapsedMilliseconds>100){raw=0;cue=false;radio=false;slow++;}else slow=0;
       int state=stable.Push(raw);wheelSeen=cue?Math.Min(2,wheelSeen+1):0;wheelCue=wheelSeen>=1;
       if(mail.Get(scratch)){Frame swap=current;current=scratch;scratch=swap;}
       uint wall=GetTickCount();uint age=unchecked(wall-current.stamp);
-      bool inWheel=(current.flags&Wheel)!=0||wheelCue;
+      if(radio){radioUntil=unchecked(wall+350);wheelUntil=0;wasWheel=false;}
+      if(!radio&&state==2)radioUntil=0;
+      bool radioActive=radio||(radioUntil!=0&&unchecked((int)(radioUntil-wall))>0);
+      if(radioActive){state=3;wheelCue=false;wheelSeen=0;}
+      bool inWheel=!radioActive&&((current.flags&Wheel)!=0||wheelCue);
       if(wasWheel&&!inWheel)wheelUntil=unchecked(wall+180);
       if(state==2)wheelUntil=0;wasWheel=inWheel;
       bool wheelGrace=wheelUntil!=0&&unchecked((int)(wheelUntil-wall))>0;
@@ -200,8 +216,13 @@ internal static class RadarRenderer {
        }catch{ready=false;}
       }
       if((!active||!ready)&&shown){ShowWindow(layer.Handle,0);shown=false;}
+      // Dont switch back to native drawing just because another app took focus.
+      // Report desktop-layer ownership independently of foreground visibility.
+      bool layerOwned=ready&&(!game||geometry);
+      string logState=String.Format("ready={0} geometry={1} radar={2} radio={3} wheelFlag={4} wheelCue={5} draw={6} visible={7}",layerOwned,geometry,state,radioActive,(current.flags&Wheel)!=0,wheelCue,active&&ready,layer!=null&&IsWindowVisible(layer.Handle));
+      if(logCount<600&&logState!=priorLog){priorLog=logState;logCount++;try{File.AppendAllText(Path.Combine(args[2],"renderer.log"),DateTime.Now.ToString("HH:mm:ss.fff")+" "+logState+Environment.NewLine);}catch{}}
       // Report current detector state only, never queued historical transitions.
-      mail.Status(ready&&geometry,state);
+      mail.Status(layerOwned,state);
       if(slow>=3)break;
       int delay=Math.Max(10,55-(int)timer.ElapsedMilliseconds);Thread.Sleep(delay);
      }

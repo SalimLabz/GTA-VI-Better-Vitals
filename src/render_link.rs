@@ -17,7 +17,7 @@ impl RenderLink{
   let settings=std::fs::read_to_string(dir.join("settings.ini")).unwrap_or_default();
   if settings.lines().any(|l|l.trim().eq_ignore_ascii_case("radar_visual=0")){return None}
   let external=!settings.lines().any(|l|l.trim().eq_ignore_ascii_case("external_render=0"));
-  let name=format!("Local\\BetterVitals227-{}-{}",std::process::id(),unsafe{GetTickCount64()});
+  let name=format!("Local\\BetterVitals228-{}-{}",std::process::id(),unsafe{GetTickCount64()});
   let wide:Vec<u16>=name.encode_utf16().chain(Some(0)).collect();
   let h=unsafe{CreateFileMappingW(-1isize as *mut c_void,std::ptr::null_mut(),4,0,(WORDS*4)as u32,wide.as_ptr())};if h.is_null(){return None}
   let p=unsafe{MapViewOfFile(h,0x0006,0,0,WORDS*4)} as *mut AtomicU32;

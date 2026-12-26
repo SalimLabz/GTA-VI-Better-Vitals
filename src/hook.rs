@@ -313,7 +313,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.7 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.8 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -337,7 +337,7 @@ extern "C" fn run(){
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
    cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
   }
-  let wheel=ui.wheel;
+  let mut wheel=ui.wheel;
   let blocking=!valid||MENU.load(O::Relaxed)!=0||now<prehide||ui.explicit_hard||cx.black||cx.cinema;
   let (mut hard,mut soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active,wheel);
   let fallback_hidden=hard||soft;
@@ -345,8 +345,8 @@ extern "C" fn run(){
   if healthy{legacy_radar=None;}else if now>5000&&legacy_radar.is_none(){legacy_radar=Some(crate::radar_link::RadarLink::new(&dir));}
   if let Some(r)=&mut legacy_radar{visual_radar=r.tick(now);}
   if external!=prior_external{a.message(if external{"BV independent renderer ready"}else{"BV independent renderer unavailable; native overlay fallback"});prior_external=external;}
-  if visual_radar!=prior_radar{a.message(&format!("BV visual radar: {visual_radar} (0 unavailable, 1 hidden, 2 visible)"));prior_radar=visual_radar;}
-  if !wheel && visual_radar!=0{hard=blocking;soft=visual_radar==1;}
+  if visual_radar!=prior_radar{a.message(&format!("BV visual radar: {visual_radar} (0 unavailable, 1 hidden, 2 visible, 3 radio)"));prior_radar=visual_radar;}
+  if visual_radar==3{wheel=false;hard=blocking;soft=true;}else if !wheel && visual_radar!=0{hard=blocking;soft=visual_radar==1;}
   if diag&&diag_count<240&&now>=diag_next {let current=(ui.observed,blocking,soft,wheel,cx.inspect.active);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} blocking={} generic={} wheel={} item={}",current.0,blocking,soft,wheel,current.4));previous_ui=Some(current);diag_count+=1;diag_next=now+250;}}
   let visible=(a.view)()!=0;
   let survey_context=[wheel,blocking,soft];
