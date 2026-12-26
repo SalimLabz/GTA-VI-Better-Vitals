@@ -57,6 +57,26 @@ impl Gauge {
         self.fill=(v/m).clamp(0.,1.);self.ratio=self.fill;self.split=1.;
         self.peak=m;self.visual_cap=m;self.native_boost=false;self.pending=false;self.plateau=None;self.visual_full=None;self.alert=None;
     }
+    // Current native capacity is authoritative, even during a boost. The
+    // permanent baseline determines the bonus boundary, not the denominator.
+    // No remembered peak or prior fill can change the fraction.
+    pub fn sync_native_cap(&mut self,value:Option<f32>,cap:Option<f32>,base:f32){
+        let Some((v,m))=value.zip(cap) else{return};
+        if !self.known||!v.is_finite()||v<0.||!m.is_finite()||m<=0.||!base.is_finite()||base<=0.||v>m+0.01{return}
+        self.fill=(v/m).clamp(0.,1.);self.ratio=self.fill;
+        self.split=(base/m).clamp(0.,1.);
+        self.peak=m;self.visual_cap=m;self.native_boost=m>base+0.01;
+        self.plateau=None;self.visual_full=None;
+        if !self.native_boost {self.pending=false;self.alert=None;}
+    }
+    // Focus has no verified capacity getter. Use the calibrated normal
+    // capacity directly, not the result of earlier overcharge animations.
+    pub fn sync_focus(&mut self,value:Option<f32>,base:f32){
+        let Some(v)=value.filter(|v|v.is_finite()&&*v>=0.) else{return};
+        if !self.known||!base.is_finite()||base<=0.{return}
+        self.ratio=(v/base).clamp(0.,1.);
+        if v<=base {self.fill=self.ratio;self.split=1.;self.visual_cap=base;}
+    }
     pub fn bonus(&self,now:u64)->f32 {self.alert.map(|t| pulse(now-t,900)*0.88*((2700u64.saturating_sub(now-t)) as f32/600.).min(1.)).unwrap_or(0.)}
     pub fn icon(&self,now:u64)->(i8,f32) {
         let r=750u64.saturating_sub(now.saturating_sub(self.icon_last));
@@ -408,7 +428,7 @@ impl FocusRefill {
    else if d.abs()>0.001 {self.rises=0;self.gain=0.;self.changed=now;}
   }
   self.last=Some(v);self.last_at=now;
-  if self.rises>=3&&self.gain>=(*base*0.03).max(0.03)&&now.saturating_sub(self.changed)>=5000&&v>0.01&&v<*base-0.01 {
+  if self.rises>=3&&self.gain>=(*base*0.03).max(0.03)&&now.saturating_sub(self.changed)>=5000&&v>0.01&&(v-*base).abs()>0.01 {
    *base=v;*self=Self::default();true
   }else{false}
  }
@@ -434,3 +454,72 @@ pub fn hud_visibility(blocking:bool,generic:bool,inspection:bool,wheel:bool)->(b
 }
 
 #[cfg(test)]mod tracked_tests{use super::*;#[test]fn visual_visibility_has_no_extra_delay(){let mut r=Reveal::default();assert_eq!(r.tracked(false),0.);assert_eq!(r.tracked(true),1.);assert_eq!(r.step(false,false,false,200),1.);}}
+
+/// Separate estimated Focus capacity from the charge. Manual confirmation
+/// wins; an automatic change needs two matching endpoints reached through
+/// independent gradual refills, not static readings or a boost.
+#[derive(Default)]
+pub struct FocusCapacity {
+    refill:FocusRefill, candidate:Option<f32>, below_candidate:bool,
+}
+impl FocusCapacity {
+    pub fn observe(&mut self,base:&mut f32,value:Option<f32>,blocked:bool,
+                   confirm:bool,now:u64)->bool {
+        let Some(v)=value.filter(|v|v.is_finite()&&*v>=0.&&*v<10000.) else {
+            *self=Self::default(); return false;
+        };
+        if blocked { *self=Self::default(); return false; }
+        if confirm&&v>0.01 { *base=v; *self=Self::default(); return true; }
+        if let Some(c)=self.candidate {
+            if v<c-(c*0.03).max(0.03) { self.below_candidate=true; }
+            if v>c+(c*0.04).max(0.05) { self.candidate=None; self.below_candidate=false; }
+        }
+        let mut endpoint=*base;
+        let found=self.refill.observe(&mut endpoint,Some(v),false,false,now);
+        if !found { return false; }
+        if self.candidate.is_some_and(|c|(endpoint-c).abs()<=(c*0.01).max(0.025))&&self.below_candidate {
+            *base=endpoint; *self=Self::default(); return true;
+        }
+        self.candidate=Some(endpoint);self.below_candidate=false;
+        false
+    }
+}
+#[cfg(test)] mod regression_229 {
+ use super::*;
+ fn approx(a:f32,b:f32){assert!((a-b).abs()<0.0001,"{} != {}",a,b);}
+ #[test] fn native_max_controls_fill_during_boost_and_after(){
+  let mut g=Gauge::default();
+  for (i,(v,m,b)) in [(80.,100.,100.),(80.,150.,100.),(130.,150.,100.),(80.,150.,100.),(80.,100.,100.),(80.,120.,100.),(120.,120.,120.)].into_iter().enumerate(){
+   g.update(Some(v),Some(m),b,i as u64*100);
+   g.sync_native_cap(Some(v),Some(m),b);approx(g.fill,v/m);approx(g.split,b/m);
+  }
+ }
+ #[test] fn focus_has_no_history_after_overcharge(){
+  let mut g=Gauge::default();for (i,v) in [11.,20.,17.,11.,5.5,2.2,11.].into_iter().enumerate(){
+   g.update(Some(v),None,11.,i as u64*100);g.sync_focus(Some(v),11.);
+   if v<=11.{approx(g.fill,v/11.);approx(g.split,1.);}
+  }
+ }
+ fn refill(p:&mut FocusCapacity,b:&mut f32,start:u64,from:f32,to:f32)->bool{
+  let mut changed=false;
+  for i in 0..=10{changed|=p.observe(b,Some(from+(to-from)*i as f32/10.),false,false,start+i*100);}
+  for t in (1100..=6500).step_by(100){changed|=p.observe(b,Some(to),false,false,start+t);}
+  changed
+ }
+ #[test] fn stale_twenty_relearns_eleven_only_after_two_refills(){
+  let mut p=FocusCapacity::default();let mut b=20.;
+  assert!(!refill(&mut p,&mut b,0,9.,11.));approx(b,20.);
+  assert!(refill(&mut p,&mut b,7000,9.,11.));approx(b,11.);
+ }
+ #[test] fn static_partial_and_boost_cannot_change_focus(){
+  let mut p=FocusCapacity::default();let mut b=11.;
+  for t in (0..100_000).step_by(100){assert!(!p.observe(&mut b,Some(20.),false,false,t));}
+  assert!(!p.observe(&mut b,Some(30.),true,true,100_000));approx(b,11.);
+  assert!(p.observe(&mut b,Some(5.),false,true,101_000));approx(b,5.);
+ }
+ #[test] fn focus_progression_relearns_higher_refill_not_static_peak(){
+  let mut p=FocusCapacity::default();let mut b=5.;
+  assert!(!refill(&mut p,&mut b,0,4.,7.));
+  assert!(refill(&mut p,&mut b,7000,4.,7.));approx(b,7.);
+ }
+}

@@ -166,7 +166,7 @@ impl Context{
 }
 // Observed maximum changes require continuous, boost-free evidence before promotion.
 #[derive(Clone,Copy,Default)]struct Baseline{model:u64,health:f32,stamina:f32,focus:f32,focus_confirmed:bool}
-struct Cal{rows:[Baseline;8],legacy:[Baseline;8],dir:PathBuf,dirty:bool,last_save:u64,learn:[LearnMax;3],refill:FocusRefill,last:[f32;3],blocked_until:u64}
+struct Cal{rows:[Baseline;8],legacy:[Baseline;8],dir:PathBuf,dirty:bool,last_save:u64,learn:[LearnMax;3],refill:FocusCapacity,last:[f32;3],blocked_until:u64}
 fn calibration_rows(path:&std::path::Path)->[Baseline;8]{
  let mut rows=[Baseline::default();8];
  if let Ok(text)=std::fs::read_to_string(path){for (i,l) in text.lines().take(8).enumerate(){let v:Vec<_>=l.split_whitespace().collect();if v.len()==4||v.len()==5{if let (Ok(model),Ok(h),Ok(st),Ok(f))=(v[0].parse::<u64>(),v[1].parse::<f32>(),v[2].parse::<f32>(),v[3].parse::<f32>()){if model!=0&&[h,st,f].iter().all(|v|v.is_finite()&&*v>=0.&&*v<=10000.){rows[i]=Baseline{model,health:h,stamina:st,focus:f,focus_confirmed:v.get(4)==Some(&"1")};}}}}}rows
@@ -174,12 +174,13 @@ fn calibration_rows(path:&std::path::Path)->[Baseline;8]{
 impl Cal{
  fn new(dir:PathBuf)->Self{
   let legacy=calibration_rows(&dir.join("calibration.txt"));
-  let fresh=!dir.join("calibration-v221.txt").is_file();
-  let mut rows=calibration_rows(&dir.join(if fresh{"calibration-v22.txt"}else{"calibration-v221.txt"}));
-  if fresh{for row in rows.iter_mut().filter(|r|r.model!=0&&((r.focus-10.).abs()<0.01||r.focus==0.)){if let Some(old)=legacy.iter().find(|r|r.model==row.model&&r.focus>0.&&(r.focus-10.).abs()>0.01){row.focus=old.focus;}}}
-  Self{rows,legacy,dir,dirty:fresh,last_save:0,learn:[LearnMax::default();3],refill:FocusRefill::default(),last:[0.,0.,10.],blocked_until:0}
+  let fresh=!dir.join("calibration-v229.txt").is_file();
+  let old221=dir.join("calibration-v221.txt").is_file();
+  let mut rows=calibration_rows(&dir.join(if !fresh{"calibration-v229.txt"}else if old221{"calibration-v221.txt"}else{"calibration-v22.txt"}));
+  if fresh&&!old221{for row in rows.iter_mut().filter(|r|r.model!=0&&((r.focus-10.).abs()<0.01||r.focus==0.)){if let Some(old)=legacy.iter().find(|r|r.model==row.model&&r.focus>0.&&(r.focus-10.).abs()>0.01){row.focus=old.focus;}}}
+  Self{rows,legacy,dir,dirty:fresh,last_save:0,learn:[LearnMax::default();3],refill:FocusCapacity::default(),last:[0.,0.,10.],blocked_until:0}
  }
- fn reset_focus(&mut self){self.learn=[LearnMax::default();3];self.refill=FocusRefill::default();self.last=[0.,0.,10.];self.blocked_until=0;}
+ fn reset_focus(&mut self){self.learn=[LearnMax::default();3];self.refill=FocusCapacity::default();self.last=[0.,0.,10.];self.blocked_until=0;}
  fn bases(&mut self,model:u64,max:[Option<f32>;2],focus:Option<f32>,boost:bool,confirm:bool,now:u64)->[f32;3]{
   let i=self.rows.iter().position(|v|v.model==model).or_else(||self.rows.iter().position(|v|v.model==0)).unwrap_or(0);let r=&mut self.rows[i];
   if r.model!=model{let prior=self.legacy.iter().find(|v|v.model==model&&v.focus>0.).map(|v|v.focus).unwrap_or(10.);*r=Baseline{model,focus:prior,..Baseline::default()};self.dirty=true;}
@@ -187,12 +188,13 @@ impl Cal{
   let blocked=boost||now<self.blocked_until;
   for (j,(base,m)) in [(&mut r.health,max[0]),(&mut r.stamina,max[1])].into_iter().enumerate(){if self.learn[j].observe(base,m,blocked,now,false){self.dirty=true;}}
   if r.focus<=0.{r.focus=10.;}
-  let may_lower=!r.focus_confirmed&&(r.focus-10.).abs()<0.01;
-  if (may_lower||confirm)&&self.refill.observe(&mut r.focus,focus,blocked,confirm,now){self.dirty=true;if confirm{r.focus_confirmed=true;}self.learn[2]=LearnMax::default();}
-  else if self.learn[2].observe(&mut r.focus,focus,blocked,now,true){self.dirty=true;}
+  // No static upward learning for Focus: a long boost is not progression.
+  if self.refill.observe(&mut r.focus,focus,blocked,confirm,now){
+   self.dirty=true;r.focus_confirmed=confirm;
+  }
   self.last=[r.health,r.stamina,r.focus];self.last
  }
- fn save(&mut self,now:u64){if self.dirty&&now-self.last_save>=5000{self.last_save=now;let t=self.rows.iter().filter(|v|v.model!=0).map(|r|format!("{} {} {} {} {}\n",r.model,r.health,r.stamina,r.focus,r.focus_confirmed as u8)).collect::<String>();if std::fs::write(self.dir.join("calibration-v221.txt"),t).is_ok(){self.dirty=false;}}}
+ fn save(&mut self,now:u64){if self.dirty&&now-self.last_save>=5000{self.last_save=now;let t=self.rows.iter().filter(|v|v.model!=0).map(|r|format!("{} {} {} {} {}\n",r.model,r.health,r.stamina,r.focus,r.focus_confirmed as u8)).collect::<String>();if std::fs::write(self.dir.join("calibration-v229.txt"),t).is_ok(){self.dirty=false;}}}
 }
 #[derive(Default)]
 struct ArmorProbe {
@@ -313,7 +315,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.8 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.9 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -367,7 +369,7 @@ extern "C" fn run(){
   let alpha=if visual_radar!=0&&!blocking&&visible{reveal.tracked(wheel||visual_radar==2)}else{reveal.step(hard||!visible,soft,wheel,now)};
   if now>=next_sample&&!hard&&(!soft||wheel)&&visible {
    next_sample=now+75;
-   if now>=next_max{next_max=now+500;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];}
+   if now>=next_max{next_max=now+150;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];}
    let focus=if a.boolean(ABILITY,&[p[0],p[1],0])==Some(true){a.f(FOCUS,&[p[0],p[1],0])}else{None};
    if now.saturating_sub(stable_at)>=5000 {adrenaline.sample(&a,p,now,max,focus,cal.last[2],adrenaline_supported);}
    let old_bases=cal.last;
@@ -380,7 +382,7 @@ extern "C" fn run(){
    for (i,v) in values.into_iter().enumerate(){
     let cap=if i<2{max[i]}else{None};
     gauges[i].update(v,cap,bases[i],now);
-    if i<2&&!adrenaline.state.gold{gauges[i].sync_known_normal(v,cap,bases[i]);}
+    if i<2{gauges[i].sync_native_cap(v,cap,bases[i]);}else{gauges[i].sync_focus(v,bases[i]);}
    }
    survey.vitals(now,model,values,max,bases,[gauges[0].fill,gauges[1].fill,gauges[2].fill],adrenaline.state.gold,survey_context);
   }
@@ -405,5 +407,27 @@ extern "C" fn run(){
   if notice.as_mut().is_some_and(|n|n.draw(&a,now,drawn&&!hard&&!soft&&visible)){notice=None;}
   cal.save(now);
   (a.wait)(0);
+ }
+}
+
+#[cfg(test)]
+mod calibration_229_tests {
+ use super::*;
+ #[test]
+ fn migration_preserves_prior_file_and_separates_characters(){
+  let dir=std::env::temp_dir().join(format!("bv229-cal-{}",std::process::id()));
+  let _=std::fs::remove_dir_all(&dir);std::fs::create_dir_all(&dir).unwrap();
+  let original="356890461 25 17 20 0\n1066768470 25 17 5 1\n";
+  std::fs::write(dir.join("calibration-v221.txt"),original).unwrap();
+  let mut c=Cal::new(dir.clone());
+  assert_eq!(c.bases(356890461,[Some(25.),Some(17.)],Some(11.),false,false,1000)[2],20.);
+  assert_eq!(c.bases(356890461,[Some(25.),Some(17.)],Some(11.),false,true,1100)[2],11.);
+  c.reset_focus();
+  assert_eq!(c.bases(1066768470,[Some(25.),Some(17.)],Some(5.),false,false,1200)[2],5.);
+  c.save(6000);
+  assert_eq!(std::fs::read_to_string(dir.join("calibration-v221.txt")).unwrap(),original);
+  let rows=calibration_rows(&dir.join("calibration-v229.txt"));
+  assert_eq!(rows[0].focus,11.);assert_eq!(rows[1].focus,5.);
+  std::fs::remove_dir_all(dir).unwrap();
  }
 }
