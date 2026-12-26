@@ -296,6 +296,7 @@ extern "C" fn run(){
  let Some(dir)=directory()else{return};let Some(art)=Art::load(&a)else{return};
  crate::updater::start(&dir);
  let mut notice=UpdateNotice::load(&a,&dir);
+ let mut radar=crate::radar_link::RadarLink::new(&dir);let mut prior_radar=0;
  let enabled=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="heartbeat=0")).unwrap_or(true);
  let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut survey=crate::dialogue::DialogueSurvey::new(dir.clone());
  let subtitle_count=unsafe{sym::<extern "C" fn()->i32>(b"hudSubtitleCount\0")};
@@ -306,7 +307,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.5 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.6 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -321,7 +322,7 @@ extern "C" fn run(){
   if keys&1!=0{cal.reset_focus();max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
   if keys&4!=0{confirm_until=now+1500;}
-  if !active{if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
+  if !active{radar.tick(now);if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
   ui.tick(now);
   if now>=next_context {
    next_context=now+125;
@@ -332,7 +333,10 @@ extern "C" fn run(){
   }
   let wheel=ui.wheel;
   let blocking=!valid||MENU.load(O::Relaxed)!=0||now<prehide||ui.explicit_hard||cx.black||cx.cinema;
-  let (hard,soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active,wheel);
+  let (mut hard,mut soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active,wheel);
+  let visual_radar=radar.tick(now);
+  if visual_radar!=prior_radar{a.message(&format!("BV visual radar: {visual_radar} (0 unavailable, 1 hidden, 2 visible)"));prior_radar=visual_radar;}
+  if !wheel && visual_radar!=0{hard=blocking;soft=visual_radar==1;}
   if diag&&diag_count<240&&now>=diag_next {let current=(ui.observed,blocking,soft,wheel,cx.inspect.active);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} blocking={} generic={} wheel={} item={}",current.0,blocking,soft,wheel,current.4));previous_ui=Some(current);diag_count+=1;diag_next=now+250;}}
   let visible=(a.view)()!=0;
   let survey_context=[wheel,blocking,soft];
