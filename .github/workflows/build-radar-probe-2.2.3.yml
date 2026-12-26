@@ -1,0 +1,105 @@
+name: Build BetterVitals 2.2.3
+on:
+  push:
+    branches: [build-bettervitals-223]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test and compile Windows x64
+        shell: pwsh
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --offline --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --offline --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retrieve the original installer and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git show '2d356fc39a8bd678cb0a6bc1e5d6df1ce16802b6:downloads/GTA-VI-Better-Vitals-2.0.0-Windows.zip' > seed.zip
+      - name: Package and exercise the installed-version upgrade
+        shell: pwsh
+        run: ./tools/Package-223.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GTA-VI-Better-Vitals-2.2.3-Windows
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    needs: package
+    if: github.repository == 'SalimLabz/GTA-VI-Better-Vitals' && github.ref == 'refs/heads/build-bettervitals-223'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: SalimLabz/GTA-VI-Better-Vitals
+      TAG: v2.2.3
+      BUILD_COMMIT: ${{ github.sha }}
+      ZIP: GTA-VI-Better-Vitals-2.2.3-Windows.zip
+    steps:
+      - name: Verify the tested package from this workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GH_REPO" --name GTA-VI-Better-Vitals-2.2.3-Windows --dir delivery
+          cd delivery
+          sha256sum -c "$ZIP.sha256"
+          python - <<'PY'
+          import hashlib,json,zipfile,os
+          with zipfile.ZipFile(os.environ['ZIP']) as z:
+              assert z.testzip() is None
+              names={n.replace(chr(92),'/'):n for n in z.namelist()}
+              m=json.loads(z.read(names['release.json']).decode('utf-8-sig'))
+              assert m['version']=='2.2.3'
+              for n,digest in m['files'].items():
+                  assert hashlib.sha256(z.read(names['payload/'+n])).hexdigest()==digest,n
+              print('Verified',len(m['files']),'payload files')
+          PY
+      - name: Publish latest without overwriting existing releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite"
+            exit 1
+          fi
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > stable-tags.txt
+          python - <<'PY'
+          import re
+          for tag in open('stable-tags.txt'):
+              m=re.fullmatch(r'v?(\d+)\.(\d+)(?:\.(\d+))?\s*',tag)
+              if m and tuple(int(x or 0) for x in m.groups()) >= (2,2,3):
+                  raise SystemExit('Existing equal/newer stable version: '+tag.strip())
+          PY
+          gh release create "$TAG" "delivery/$ZIP" "delivery/$ZIP.sha256" --repo "$GH_REPO" --target "$BUILD_COMMIT" --draft --title "Better Vitals 2.2.3" --notes "Hotkey-only hotfix: moves the opt-in radar survey from F10 to F12, avoiding the Vodka menu conflict. Radar visibility is still under investigation. No other gameplay or visual changes."
+          mkdir verify
+          gh release download "$TAG" --repo "$GH_REPO" --pattern "$ZIP" --pattern "$ZIP.sha256" --dir verify
+          cmp "delivery/$ZIP" "verify/$ZIP"
+          cmp "delivery/$ZIP.sha256" "verify/$ZIP.sha256"
+          (cd verify && sha256sum -c "$ZIP.sha256")
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --latest
+          gh api "repos/$GH_REPO/releases/latest" > latest.json
+          python - <<'PY'
+          import json,os
+          r=json.load(open('latest.json'))
+          assert r['tag_name']==os.environ['TAG'] and not r['draft'] and not r['prerelease']
+          assets={a['name']:a for a in r['assets']}
+          for n in (os.environ['ZIP'], os.environ['ZIP']+'.sha256'):
+              assert assets[n]['browser_download_url']=='https://github.com/'+os.environ['GH_REPO']+'/releases/download/'+os.environ['TAG']+'/'+n
+          print('VERIFIED LATEST PUBLIC RELEASE',r['html_url'])
+          PY
