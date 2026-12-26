@@ -278,12 +278,16 @@ extern "C" fn run(){
  crate::updater::start(&dir);
  let mut notice=UpdateNotice::load(&a,&dir);
  let enabled=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="heartbeat=0")).unwrap_or(true);
- let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut survey=crate::ui::HudSurvey::new(dir.clone());
+ let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut survey=crate::dialogue::DialogueSurvey::new(dir.clone());
+ let subtitle_count=unsafe{sym::<extern "C" fn()->i32>(b"hudSubtitleCount\0")};
+ // ViceHook current SDK declares 0x6BB86CE0A5ECA795(BOOL), with names differing from the local catalogue.
+ // Read both documented boolean argument variants; no interpretation or HUD decision.
+ let conversation_supported=(a.exists)(0x6BB86CE0A5ECA795)!=0;
  let optional=[FADED,GAME_CAM,CINEMA,TIMER,ITEM,TASK].map(|id|(a.exists)(id)!=0);
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.3 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.4 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -298,10 +302,8 @@ extern "C" fn run(){
   if keys&1!=0{cal.reset_focus();max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
   if keys&4!=0{confirm_until=now+1500;}
-  if !active{(a.wait)(30);continue;}
+  if !active{if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
   ui.tick(now);
-  if keys&8!=0{a.message(survey.begin(&ui,now));}
-  if let Some(msg)=survey.tick(&ui,now){a.message(&msg);}
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
@@ -314,6 +316,21 @@ extern "C" fn run(){
   let (hard,soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active,wheel);
   if diag&&diag_count<240&&now>=diag_next {let current=(ui.observed,blocking,soft,wheel,cx.inspect.active);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} blocking={} generic={} wheel={} item={}",current.0,blocking,soft,wheel,current.4));previous_ui=Some(current);diag_count+=1;diag_next=now+250;}}
   let visible=(a.view)()!=0;
+  let survey_context=[wheel,blocking,soft];
+  let survey_safe=visible&&valid&&MENU.load(O::Relaxed)==0;
+  if survey.running()&&!survey_safe{a.message(&survey.stop(now,"context_lost",survey_context));}
+  if keys&8!=0{
+   if survey_safe&&(subtitle_count.is_some()||conversation_supported){a.message(&survey.press(now,survey_context));}
+   else{a.message("BV dialogue probe: unavailable or game not ready");}
+  }
+  if survey_safe{
+   use crate::dialogue::Signal;
+   if let Some(msg)=survey.tick(now,survey_context,|signal|match signal{
+    Signal::Subtitle=>subtitle_count.and_then(|f|{let v=f();(v>=0).then_some(v as i64)}),
+    Signal::ConversationFalse|Signal::ConversationTrue=>if conversation_supported{a.u(0x6BB86CE0A5ECA795,&[(signal==Signal::ConversationTrue)as u64]).and_then(|v|match v as u32{0=>Some(0),1=>Some(1),_=>None})}else{None}
+   }){a.message(&msg);}
+  }
+
   let alpha=reveal.step(hard||!visible,soft,wheel,now);
   if now>=next_sample&&!hard&&(!soft||wheel)&&visible {
    next_sample=now+75;

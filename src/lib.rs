@@ -5,3 +5,5 @@ mod core;
 
 
 #[cfg(windows)] mod updater;
+
+#[cfg(any(windows,test))] mod dialogue;
