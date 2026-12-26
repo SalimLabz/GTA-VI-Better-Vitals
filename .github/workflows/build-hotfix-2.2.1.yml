@@ -1,0 +1,39 @@
+name: Build BetterVitals 2.2.1
+on:
+  push:
+    branches: [build-bettervitals-221]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test and compile Windows x64
+        shell: pwsh
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --offline --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --offline --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retrieve the original installer and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git show '2d356fc39a8bd678cb0a6bc1e5d6df1ce16802b6:downloads/GTA-VI-Better-Vitals-2.0.0-Windows.zip' > seed.zip
+      - name: Package and exercise the installed-version upgrade
+        shell: pwsh
+        run: ./tools/Package-221.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GTA-VI-Better-Vitals-2.2.1-Windows
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 14

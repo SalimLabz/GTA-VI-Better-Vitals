@@ -201,6 +201,7 @@ pub struct Reveal { pub hidden:bool, clear:Option<u64>, start:Option<u64>, ever:
 impl Reveal {
     pub fn step(&mut self,hard:bool,soft:bool,wheel:bool,now:u64)->f32 {
         if hard||(soft&&!wheel) {self.hidden=true;self.clear=None;self.start=None;return 0.;}
+        if wheel {self.hidden=false;self.clear=None;self.start=None;self.ever=true;return 1.;}
         if self.hidden {
             if now-*self.clear.get_or_insert(now)<250 {return 0.;}
             self.hidden=false;self.start=Some(now);
@@ -356,7 +357,7 @@ pub fn component_visible(vis:u32,mask:u16,state:u8)->bool {
     #[test] fn refill_normal_first(){let mut g=Gauge::default();for v in [120.,80.,20.,40.,80.,100.] {g.update(Some(v),Some(120.),100.,0);} assert_eq!(g.fill,1.);assert_eq!(g.split,1.);g.update(Some(110.),Some(120.),100.,50);assert!(g.split<1.);assert_eq!(g.fill,1.);}
     #[test] fn new_bonus_only(){let mut g=Gauge::default();g.update(Some(100.),Some(100.),100.,0);g.update(Some(120.),Some(120.),100.,50);assert!(g.bonus(50)>0.8);g.update(Some(80.),Some(120.),100.,500);g.update(Some(120.),Some(120.),100.,1000);assert_eq!(g.bonus(1000),0.);}
     #[test] fn delayed_damage(){let mut g=Gauge::default();let mut d=Damage::default();g.update(Some(100.),Some(100.),100.,0);d.step(&g,0,0);g.update(Some(60.),Some(100.),100.,50);d.step(&g,50,50);assert!(d.visual>0.6&&d.visual<1.&&d.ghost==1.);for t in (100..2000).step_by(50){d.step(&g,50,t);} assert!((d.visual-0.6).abs()<0.003);}
-    #[test] fn menu_wheel_priority_and_fade(){let mut r=Reveal::default();assert_eq!(r.step(true,true,true,0),0.);assert_eq!(r.step(false,true,true,100),0.);assert_eq!(r.step(false,true,true,349),0.);assert_eq!(r.step(false,true,true,350),0.);assert!(r.step(false,true,true,430)>0.);assert_eq!(r.step(false,true,true,510),1.);assert_eq!(r.step(true,false,true,520),0.);}
+    #[test] fn menu_wheel_priority_and_fade(){let mut r=Reveal::default();assert_eq!(r.step(true,true,true,0),0.);assert_eq!(r.step(false,true,true,100),1.);assert_eq!(r.step(false,true,true,349),1.);assert_eq!(r.step(false,true,true,350),1.);assert_eq!(r.step(false,true,true,430),1.);assert_eq!(r.step(false,true,true,510),1.);assert_eq!(r.step(true,false,true,520),0.);}
     #[test] fn transient_menu_gap(){let mut l=Latch::default();l.step(Some(true),0,650,5000);l.step(Some(false),100,650,5000);l.step(Some(false),600,650,5000);assert!(l.active);l.step(Some(true),650,650,5000);l.step(Some(false),700,650,5000);l.step(Some(false),1350,650,5000);assert!(!l.active);}
 }
 
@@ -379,4 +380,49 @@ impl LearnMax {
  use super::*;
  #[test] fn upgrades_and_boosts(){let mut b=100.;let mut l=LearnMax::default();for t in (0..=70000).step_by(500){assert!(!l.observe(&mut b,Some(140.),true,t,false));}assert_eq!(b,100.);for t in (71000..=131000).step_by(500){l.observe(&mut b,Some(120.),false,t,false);}assert_eq!(b,120.);assert!(l.observe(&mut b,Some(110.),false,132000,false));assert_eq!(b,110.);}
  #[test] fn partial_focus_and_gap(){let mut b=10.;let mut l=LearnMax::default();for t in (0..=90000).step_by(500){l.observe(&mut b,Some(6.),false,t,true);}assert_eq!(b,10.);l.observe(&mut b,Some(15.),false,91000,true);assert!(!l.observe(&mut b,Some(15.),false,160000,true));assert_eq!(b,10.);}
+}
+
+// Focus has no verified maximum native. Restore gradual-refill evidence,
+// reset on interruptions/boosts, and permit explicit confirmation of native full.
+#[derive(Clone,Copy,Debug,Default)]
+pub struct FocusRefill {last:Option<f32>,last_at:u64,changed:u64,rises:u8,gain:f32}
+impl FocusRefill {
+ pub fn observe(&mut self,base:&mut f32,value:Option<f32>,blocked:bool,confirm:bool,now:u64)->bool {
+  let Some(v)=value.filter(|v|v.is_finite()&&*v>=0.&&*v<10000.) else {*self=Self::default();return false};
+  if blocked {*self=Self::default();return false}
+  if confirm&&v>0.01 {*base=v;*self=Self::default();return true}
+  if now.saturating_sub(self.last_at)>1500 {*self=Self::default();}
+  if let Some(last)=self.last {
+   let d=v-last;
+   if d>0.001&&d<=(*base*0.15).max(0.1) {self.rises=self.rises.saturating_add(1);self.gain+=d;self.changed=now;}
+   else if d.abs()>0.001 {self.rises=0;self.gain=0.;self.changed=now;}
+  }
+  self.last=Some(v);self.last_at=now;
+  if self.rises>=3&&self.gain>=(*base*0.03).max(0.03)&&now.saturating_sub(self.changed)>=5000&&v>0.01&&v<*base-0.01 {
+   *base=v;*self=Self::default();true
+  }else{false}
+ }
+}
+// Explicit menu/invalid player/cinematic context wins. Wheel is a specific
+// exception to generic HUD suppression, not to genuine blocking contexts.
+pub fn hud_visibility(blocking:bool,generic:bool,inspection:bool,wheel:bool)->(bool,bool) {
+ (blocking||(!wheel&&inspection),generic)
+}
+// RMB without an actual aim camera is a bounded fallback for NPC interaction.
+// Require two contextual observations to avoid hiding on the first aim frame.
+#[derive(Default)]
+pub struct NpcInspect {since:Option<u64>,pub active:bool}
+impl NpcInspect {
+ pub fn step(&mut self,rmb:bool,aim:Option<bool>,eligible:bool,now:u64) {
+  if rmb&&aim==Some(false)&&eligible {let t=*self.since.get_or_insert(now);self.active=now.saturating_sub(t)>=100;}
+  else {*self=Self::default();}
+ }
+}
+#[cfg(test)] mod regression_221 {
+ use super::*;
+ #[test] fn focus_full_below_default_after_refill(){let mut f=FocusRefill::default();let mut b=10.;for i in 0..=10 {f.observe(&mut b,Some(4.+i as f32*0.1),false,false,i*100);}for t in (1100..=6100).step_by(100){f.observe(&mut b,Some(5.),false,false,t);}assert_eq!(b,5.);let mut g=Gauge::default();g.update(Some(5.),None,b,6200);assert_eq!(g.fill,1.);}
+ #[test] fn static_partial_does_not_learn_and_confirmation_works(){let mut f=FocusRefill::default();let mut b=10.;for t in (0..=8000).step_by(100){assert!(!f.observe(&mut b,Some(5.),false,false,t));}assert!(f.observe(&mut b,Some(5.),false,true,8100));assert_eq!(b,5.);}
+ #[test] fn no_calibration_during_boost(){let mut f=FocusRefill::default();let mut b=10.;assert!(!f.observe(&mut b,Some(15.),true,true,10));assert_eq!(b,10.);}
+ #[test] fn wheel_over_generic_suppression_but_not_real_menu(){let (h,s)=hud_visibility(false,true,true,true);assert!(!h&&s);let mut r=Reveal::default();r.step(h,s,true,0);assert_eq!(r.step(h,s,true,160),1.);assert_eq!(hud_visibility(true,true,false,true).0,true);}
+ #[test] fn inspection_not_normal_aim(){let mut n=NpcInspect::default();n.step(true,Some(false),true,0);assert!(!n.active);n.step(true,Some(false),true,125);assert!(n.active);n.step(true,Some(true),true,250);assert!(!n.active);n.step(true,None,true,375);assert!(!n.active);}
 }

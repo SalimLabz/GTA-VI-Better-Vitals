@@ -1,6 +1,8 @@
 //! ViceHook 0.18 C ABI, Windows x64 only. All native calls run on its script fiber.
 use crate::{core::*,ui::Ui};
 use std::{ffi::{c_void,c_char,CString},path::PathBuf,sync::atomic::{AtomicU32,AtomicUsize,Ordering as O},time::Instant};
+#[link(name="user32")]
+extern "system" {fn GetAsyncKeyState(vk:i32)->i16;}
 type Module=*mut c_void;
 type Key=extern "C" fn(u32,u16,u8,i32,i32,i32,i32);
 type Event=extern "C" fn(*const c_char,*const c_char,*mut c_void);
@@ -20,12 +22,10 @@ const ARMOR_TOTAL:u64=0x6FC6758E4241EB7C;const ARMOR_MAX_ZONE:u64=0x9B2B57746024
 const INV_ID:u64=0x5C09919CEC2DCB5D;const INV_COUNT:u64=0x0368842118780FA2;const ADRENALINE_ITEM:u64=0x11B52F05;const STAMINA_DEPLETION:u64=0xA65F76A47DA0922A;const STAMINA_RECHARGE:u64=0x09CB540F1897814D;
 const ABILITY:u64=0xA062B76B21937A68;const FOCUS:u64=0xCB46515410D66217;
 const FOV:u64=0x311391AF095691A5;const AIM:u64=0x46F61F889670BA90;const CINEMA:u64=0xCE552407408387F8;const GAME_CAM:u64=0xB7CB1BED799F158E;const FADED:u64=0x20D007B80AB8D37F;const TIMER:u64=0x582C0998B0981713;
-const ITEM:u64=0x390A1492955C235D;const TASK:u64=0x0742F4121381B7F0;const TALK:u64=0xEE263907AB4E780E;const ANY_TALK:u64=0x0FE6A1905D353621;
-// PED::IS_PED_RUNNING_MOBILE_PHONE_TASK, build 1794606036. Entity handle + bool.
-const PHONE_TASK:u64=0x7D0DA88AD501AD08;
+const ITEM:u64=0x390A1492955C235D;const TASK:u64=0x0742F4121381B7F0;
 const REQUIRED:[u64;10]=[PLAYER,EXISTS,DEAD,MODEL,HEALTH,MAX_HEALTH,STAMINA,MAX_STAMINA,ABILITY,FOCUS];
 static MODULE:AtomicUsize=AtomicUsize::new(0);static KEYS:AtomicU32=AtomicU32::new(0);static MENU:AtomicU32=AtomicU32::new(0);static REGISTERED:AtomicU32=AtomicU32::new(0);static SOUND:AtomicU32=AtomicU32::new(0);
-extern "C" fn key(k:u32,_:u16,_:u8,_:i32,_:i32,was:i32,up:i32){if was==0&&up==0{match k{0x21=>{KEYS.fetch_xor(1,O::Relaxed);},0x1b|0x4d=>{KEYS.fetch_or(2,O::Relaxed);},_=>{}}}}
+extern "C" fn key(k:u32,_:u16,_:u8,_:i32,_:i32,was:i32,up:i32){if was==0&&up==0{match k{0x21=>{KEYS.fetch_xor(1,O::Relaxed);},0x22=>{KEYS.fetch_or(4,O::Relaxed);},0x1b|0x4d=>{KEYS.fetch_or(2,O::Relaxed);},_=>{}}}}
 extern "C" fn opened(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(1,O::Relaxed);}
 extern "C" fn closed(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(0,O::Relaxed);}
 #[no_mangle] pub extern "system" fn DllMain(m:Module,reason:u32,_:*mut c_void)->i32 {unsafe{
@@ -137,15 +137,15 @@ impl Audio{
   else if t>0.&&now-self.last_vol>=50{self.last_vol=now;if let Some((_,_,v))=self.api{let id=SOUND.load(O::Relaxed);if id!=0{v(id,gain);}}}
  }
 }
-#[derive(Default)] struct Context{inspect:Latch,dialogue:DialogueGate,cam:Latch,free_fov:Option<f32>,entry_fov:Option<f32>,fov_at:u64,game_time:Option<u64>,changed:u64,black:bool,cinema:bool,paused:bool}
+#[derive(Default)] struct Context{inspect:Latch,npc:NpcInspect,cam:Latch,free_fov:Option<f32>,entry_fov:Option<f32>,fov_at:u64,game_time:Option<u64>,changed:u64,black:bool,cinema:bool,paused:bool}
 impl Context{
- fn sample(&mut self,a:&Api,p:[u64;2],now:u64,optional:&[bool;9],stable:bool,ui_busy:bool){
+ fn sample(&mut self,a:&Api,p:[u64;2],now:u64,optional:&[bool;6],stable:bool,ui_busy:bool,rmb:bool){
   if optional[0]{self.black=a.boolean(FADED,&[])==Some(true);}
   let game=if optional[1]{a.boolean(GAME_CAM,&[])}else{None};
   let cinema=if optional[2]{a.boolean(CINEMA,&[])}else{None};self.cinema=cinema==Some(true);
   self.cam.step(game.map(|v|!v),now,250,1000);
   if optional[3]{if let Some(t)=a.u(TIMER,&[]).map(|v|v as u32 as u64){if self.game_time!=Some(t){self.changed=now;self.game_time=Some(t);}self.paused=now.saturating_sub(self.changed)>=350;}}
-  if !stable{return}
+  if !stable{self.npc=NpcInspect::default();return}
   let state=if optional[4]{a.u(ITEM,&p).map(|v|v as u32)}else{None};
   if state==Some(0x949C9049){
    if !self.inspect.active{let f=a.f(FOV,&[]);self.entry_fov=f.filter(|f|self.free_fov.is_some_and(|b|(f-b).abs()>=1.5)&&now.saturating_sub(self.fov_at)<3000);}
@@ -157,36 +157,41 @@ impl Context{
    let evidence=if actual{Some(true)}else if hold{None}else if state==Some(0){Some(false)}else{None};
    self.inspect.step(evidence,now,850,5000);if !self.inspect.active{self.entry_fov=None;}
   }else if state==Some(0)&&!ui_busy&&!self.cinema&&!self.cam.active&&now>=self.fov_at+1000{self.free_fov=a.f(FOV,&[]);self.fov_at=now;}
-  if optional[6]&&optional[7]&&!self.inspect.active {
-   let personal=a.boolean(TALK,&[p[0],p[1],0]);
-   // Query the mobile task only when conversation evidence makes it relevant.
-   // Do not exempt any other menu, camera or inspection hide.
-   let phone=if optional[8]&&self.dialogue.needs_phone(personal){a.boolean(PHONE_TASK,&[p[0],p[1],0])}else{None};
-   let global=if personal==Some(true){a.boolean(ANY_TALK,&[0])}else{personal};
-   let aim=if global==Some(true)||self.dialogue.hidden(){a.boolean(AIM,&[])}else{None};
-   let evidence=if global==Some(true){Some(aim==Some(false))}else{global};
-   self.dialogue.step(evidence,phone,aim==Some(true),now);
-  }else{self.dialogue=DialogueGate::default();}
+  // Ordinary dialogue is not a radar-hide signal (live screenshot).
+  // RMB inspection fallback uses the existing camera native only.
+  let aim=if rmb{a.boolean(AIM,&[])}else{None};
+  self.npc.step(rmb,aim,!self.cinema&&!self.black,now);
  }
 }
 // Observed maximum changes require continuous, boost-free evidence before promotion.
-#[derive(Clone,Copy,Default)]struct Baseline{model:u64,health:f32,stamina:f32,focus:f32}
-struct Cal{rows:[Baseline;8],dir:PathBuf,dirty:bool,last_save:u64,learn:[LearnMax;3],last:[f32;3],blocked_until:u64}
+#[derive(Clone,Copy,Default)]struct Baseline{model:u64,health:f32,stamina:f32,focus:f32,focus_confirmed:bool}
+struct Cal{rows:[Baseline;8],legacy:[Baseline;8],dir:PathBuf,dirty:bool,last_save:u64,learn:[LearnMax;3],refill:FocusRefill,last:[f32;3],blocked_until:u64}
+fn calibration_rows(path:&std::path::Path)->[Baseline;8]{
+ let mut rows=[Baseline::default();8];
+ if let Ok(text)=std::fs::read_to_string(path){for (i,l) in text.lines().take(8).enumerate(){let v:Vec<_>=l.split_whitespace().collect();if v.len()==4||v.len()==5{if let (Ok(model),Ok(h),Ok(st),Ok(f))=(v[0].parse::<u64>(),v[1].parse::<f32>(),v[2].parse::<f32>(),v[3].parse::<f32>()){if model!=0&&[h,st,f].iter().all(|v|v.is_finite()&&*v>=0.&&*v<=10000.){rows[i]=Baseline{model,health:h,stamina:st,focus:f,focus_confirmed:v.get(4)==Some(&"1")};}}}}}rows
+}
 impl Cal{
- fn new(dir:PathBuf)->Self{let mut s=Self{rows:[Baseline::default();8],dir,dirty:false,last_save:0,learn:[LearnMax::default();3],last:[0.,0.,10.],blocked_until:0};if let Ok(text)=std::fs::read_to_string(s.dir.join("calibration-v22.txt")){for (i,l) in text.lines().take(8).enumerate(){let v:Vec<_>=l.split_whitespace().collect();if v.len()==4{if let (Ok(model),Ok(h),Ok(st),Ok(f))=(v[0].parse::<u64>(),v[1].parse::<f32>(),v[2].parse::<f32>(),v[3].parse::<f32>()){if model!=0&&[h,st,f].iter().all(|v|v.is_finite()&&*v>=0.&&*v<=10000.){s.rows[i]=Baseline{model,health:h,stamina:st,focus:f};}}}}}s}
- fn reset_focus(&mut self){self.learn=[LearnMax::default();3];self.last=[0.,0.,10.];self.blocked_until=0;}
- fn bases(&mut self,model:u64,max:[Option<f32>;2],focus:Option<f32>,boost:bool,now:u64)->[f32;3]{
+ fn new(dir:PathBuf)->Self{
+  let legacy=calibration_rows(&dir.join("calibration.txt"));
+  let fresh=!dir.join("calibration-v221.txt").is_file();
+  let mut rows=calibration_rows(&dir.join(if fresh{"calibration-v22.txt"}else{"calibration-v221.txt"}));
+  if fresh{for row in rows.iter_mut().filter(|r|r.model!=0&&((r.focus-10.).abs()<0.01||r.focus==0.)){if let Some(old)=legacy.iter().find(|r|r.model==row.model&&r.focus>0.&&(r.focus-10.).abs()>0.01){row.focus=old.focus;}}}
+  Self{rows,legacy,dir,dirty:fresh,last_save:0,learn:[LearnMax::default();3],refill:FocusRefill::default(),last:[0.,0.,10.],blocked_until:0}
+ }
+ fn reset_focus(&mut self){self.learn=[LearnMax::default();3];self.refill=FocusRefill::default();self.last=[0.,0.,10.];self.blocked_until=0;}
+ fn bases(&mut self,model:u64,max:[Option<f32>;2],focus:Option<f32>,boost:bool,confirm:bool,now:u64)->[f32;3]{
   let i=self.rows.iter().position(|v|v.model==model).or_else(||self.rows.iter().position(|v|v.model==0)).unwrap_or(0);let r=&mut self.rows[i];
-  if r.model!=model{*r=Baseline{model,focus:10.,..Baseline::default()};self.dirty=true;}
+  if r.model!=model{let prior=self.legacy.iter().find(|v|v.model==model&&v.focus>0.).map(|v|v.focus).unwrap_or(10.);*r=Baseline{model,focus:prior,..Baseline::default()};self.dirty=true;}
   if boost{self.blocked_until=now+15_000;}
   let blocked=boost||now<self.blocked_until;
-  for (j,(base,m)) in [(&mut r.health,max[0]),(&mut r.stamina,max[1]),(&mut r.focus,focus)].into_iter().enumerate(){
-   if j==2&&*base<=0.{*base=10.;}
-   if self.learn[j].observe(base,m,blocked,now,j==2){self.dirty=true;}
-  }
+  for (j,(base,m)) in [(&mut r.health,max[0]),(&mut r.stamina,max[1])].into_iter().enumerate(){if self.learn[j].observe(base,m,blocked,now,false){self.dirty=true;}}
+  if r.focus<=0.{r.focus=10.;}
+  let may_lower=!r.focus_confirmed&&(r.focus-10.).abs()<0.01;
+  if (may_lower||confirm)&&self.refill.observe(&mut r.focus,focus,blocked,confirm,now){self.dirty=true;if confirm{r.focus_confirmed=true;}self.learn[2]=LearnMax::default();}
+  else if self.learn[2].observe(&mut r.focus,focus,blocked,now,true){self.dirty=true;}
   self.last=[r.health,r.stamina,r.focus];self.last
  }
- fn save(&mut self,now:u64){if self.dirty&&now-self.last_save>=5000{self.last_save=now;let t=self.rows.iter().filter(|v|v.model!=0).map(|r|format!("{} {} {} {}\n",r.model,r.health,r.stamina,r.focus)).collect::<String>();if std::fs::write(self.dir.join("calibration-v22.txt"),t).is_ok(){self.dirty=false;}}}
+ fn save(&mut self,now:u64){if self.dirty&&now-self.last_save>=5000{self.last_save=now;let t=self.rows.iter().filter(|v|v.model!=0).map(|r|format!("{} {} {} {} {}\n",r.model,r.health,r.stamina,r.focus,r.focus_confirmed as u8)).collect::<String>();if std::fs::write(self.dir.join("calibration-v221.txt"),t).is_ok(){self.dirty=false;}}}
 }
 #[derive(Default)]
 struct ArmorProbe {
@@ -279,37 +284,39 @@ extern "C" fn run(){
  let mut notice=UpdateNotice::load(&a,&dir);
  let enabled=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="heartbeat=0")).unwrap_or(true);
  let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();
- let optional=[FADED,GAME_CAM,CINEMA,TIMER,ITEM,TASK,TALK,ANY_TALK,PHONE_TASK].map(|id|(a.exists)(id)!=0);
+ let optional=[FADED,GAME_CAM,CINEMA,TIMER,ITEM,TASK].map(|id|(a.exists)(id)!=0);
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.0 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.1 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
  let mut armor_probe=ArmorProbe::default();
  a.message(&format!("Better Vitals Armor: native availability total_and_max={}",armor_supported));
  a.message(&format!("Better Vitals Adrenaline: native availability {:?}",adrenaline_supported));
- let diag=std::fs::read_to_string(dir.join("settings.ini")).map(|s|s.lines().any(|l|l.trim()=="radar_diagnostic=1")).unwrap_or(false);let mut previous_ui=None;
- let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;
+ let diag=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="radar_diagnostic=0")).unwrap_or(true);let mut previous_ui=None;let mut diag_count=0;let mut diag_next=0;let mut focus_diag=None;
+ let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;let mut confirm_until=0;
  loop{
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
   let keys=KEYS.swap(0,O::Relaxed);
   if keys&1!=0{cal.reset_focus();max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
+  if keys&4!=0{confirm_until=now+1500;}
   if !active{(a.wait)(30);continue;}
   ui.tick(now);
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
-   if new!=p||!good{p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();audio.reset();reveal=Reveal::default();max=[None;2];next_max=0;next_sample=0;}
+   if new!=p||!good{confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();audio.reset();reveal=Reveal::default();max=[None;2];next_max=0;next_sample=0;}
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
-   cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
+   let rmb=good&&!ui.wheel&&!ui.explicit_hard&&(a.view)()!=0&&unsafe{GetAsyncKeyState(2)<0};
+   cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft,rmb);
   }
-  let hard=!valid||MENU.load(O::Relaxed)!=0||now<prehide||ui.hard||cx.black||cx.inspect.active||cx.dialogue.hidden()||cx.cinema;
-  let soft=ui.soft||cx.cam.active||cx.paused;
   let wheel=ui.wheel;
-  if diag {let current=(ui.observed,hard,soft,wheel);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} hard={} soft={} wheel={}",current.0,hard,soft,wheel));previous_ui=Some(current);}}
+  let blocking=!valid||MENU.load(O::Relaxed)!=0||now<prehide||ui.explicit_hard||cx.black||cx.cinema;
+  let (hard,soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active||cx.npc.active,wheel);
+  if diag&&diag_count<240&&now>=diag_next {let current=(ui.observed,blocking,soft,wheel,cx.inspect.active,cx.npc.active);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} blocking={} generic={} wheel={} item={} npc={}",current.0,blocking,soft,wheel,current.4,current.5));previous_ui=Some(current);diag_count+=1;diag_next=now+250;}}
   let visible=(a.view)()!=0;
   let alpha=reveal.step(hard||!visible,soft,wheel,now);
   if now>=next_sample&&!hard&&(!soft||wheel)&&visible {
@@ -318,7 +325,10 @@ extern "C" fn run(){
    let focus=if a.boolean(ABILITY,&[p[0],p[1],0])==Some(true){a.f(FOCUS,&[p[0],p[1],0])}else{None};
    if now.saturating_sub(stable_at)>=5000 {adrenaline.sample(&a,p,now,max,focus,cal.last[2],adrenaline_supported);}
    let old_bases=cal.last;
-   let bases=cal.bases(model,max,focus,adrenaline.state.gold,now);
+   let confirm=confirm_until>now&&focus.is_some_and(|v|v>0.01)&&!adrenaline.state.gold&&now>=cal.blocked_until;
+   let bases=cal.bases(model,max,focus,adrenaline.state.gold,confirm,now);
+   if confirm {confirm_until=0;a.message(&format!("BV focus calibration model={model} raw={focus:?} base={}",bases[2]));}
+   if diag&&diag_count<240&&focus_diag!=Some((model,bases[2])){focus_diag=Some((model,bases[2]));a.message(&format!("BV focus model={model} raw={focus:?} base={}",bases[2]));diag_count+=1;}
    if old_bases[0]!=bases[0]{damage=Damage::default();}
    for (i,v) in [a.i(HEALTH,&p),a.f(STAMINA,&p),focus].into_iter().enumerate(){gauges[i].update(v,if i<2{max[i]}else{None},bases[i],now);}
   }

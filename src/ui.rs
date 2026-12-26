@@ -14,7 +14,7 @@ fn flag<const N:usize>(a:usize)->Option<bool>{val::<N>(a).map(|b|b.iter().any(|x
 const HASH:[u32;5]=[0x01C46AD2,0x4CE02008,0x2C790E9C,0x3D88F3F5,0x944FA9D9];
 #[derive(Default)]
 pub struct Ui {base:usize,p:[usize;5],vt:[usize;5],seen:[bool;5],known_table:bool, next:u64,refresh:u64,
-    scan:Option<(usize,usize,usize,[usize;5])>, shop:Latch, pub hard:bool,pub soft:bool,pub wheel:bool,pub observed:[Option<bool>;5],last_ok:u64, slow:u8}
+    scan:Option<(usize,usize,usize,[usize;5])>, shop:Latch, pub hard:bool,pub explicit_hard:bool,pub soft:bool,pub wheel:bool,pub observed:[Option<bool>;5],last_ok:u64, slow:u8}
 impl Ui {
     pub fn new(base:usize,build:u32)->Self {
         if ptr(base)&&build==1794606036&&val::<12>(base+0x022DAF20)==Some([0x48,0x83,0xEC,0x28,0x48,0x83,0xB9,0xC0,1,0,0,0]) {Self{base,..Self::default()}} else {Self::default()}
@@ -60,6 +60,7 @@ impl Ui {
         let x=flag::<4>(b+0x07453ED0);let m=pointer(b+0x09E24DF8).and_then(|p|flag::<4>(p+0x14));
         self.shop.step(v[1],now,650,5000);
         self.wheel=v[2]==Some(true);
+        self.explicit_hard=self.shop.active||(!self.wheel&&v[0]==Some(true));
         let hard=[a,f,s,v[0]];
         if hard.iter().any(Option::is_some){self.last_ok=now;self.hard=hard.contains(&Some(true))||self.shop.active;}
         else if now.saturating_sub(self.last_ok)>1500 {self.hard=self.shop.active;}

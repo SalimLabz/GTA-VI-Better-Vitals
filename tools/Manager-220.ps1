@@ -270,8 +270,10 @@ function Apply-Install($Info,[string]$Source,$Release,[bool]$Heartbeat){
         $value=if($Heartbeat){'1'}else{'0'}
         Set-Content -LiteralPath (Join-Path $new 'settings.ini') -Value (($content+[Environment]::NewLine+"heartbeat=$value").Trim()) -Encoding ASCII
         Import-Calibration $Info $new
-        $v22=Join-Path $Info.Assets "calibration-v22.txt"
-        if(Test-Path -LiteralPath $v22 -PathType Leaf){Copy-Item -LiteralPath $v22 -Destination $new -Force}
+        foreach($name in @("calibration-v22.txt","calibration-v221.txt")){
+            $cal=Join-Path $Info.Assets $name
+            if(Test-Path -LiteralPath $cal -PathType Leaf){Copy-Item -LiteralPath $cal -Destination $new -Force}
+        }
         @{id='gta-vi-better-vitals';version=$Release.version;installed=(Get-Date -Format 'o');sha256=$Release.asi_sha256} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $new $Marker) -Encoding UTF8
         Park-Old $Info $backup $journal
         Move-Item -LiteralPath (Join-Path $stage 'BetterVitals') -Destination $Info.Assets
