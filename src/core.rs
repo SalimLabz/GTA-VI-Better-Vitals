@@ -48,6 +48,15 @@ impl Gauge {
         }
         self.last=v;
     }
+    // When the engine reports a normal current cap (no bonus above the learned
+    // baseline), discard stale visual history. Retain the bonus animation if
+    // the cap actually exceeds that baseline. Focus has no known maximum.
+    pub fn sync_known_normal(&mut self,value:Option<f32>,cap:Option<f32>,base:f32){
+        let Some((v,m))=value.zip(cap) else{return};
+        if !self.known||!v.is_finite()||v<0.||!m.is_finite()||m<=0.||m>base+0.01{return}
+        self.fill=(v/m).clamp(0.,1.);self.ratio=self.fill;self.split=1.;
+        self.peak=m;self.visual_cap=m;self.native_boost=false;self.pending=false;self.plateau=None;self.visual_full=None;self.alert=None;
+    }
     pub fn bonus(&self,now:u64)->f32 {self.alert.map(|t| pulse(now-t,900)*0.88*((2700u64.saturating_sub(now-t)) as f32/600.).min(1.)).unwrap_or(0.)}
     pub fn icon(&self,now:u64)->(i8,f32) {
         let r=750u64.saturating_sub(now.saturating_sub(self.icon_last));
@@ -416,4 +425,9 @@ pub fn hud_visibility(blocking:bool,generic:bool,inspection:bool,wheel:bool)->(b
  #[test] fn wheel_over_generic_suppression_but_not_real_menu(){let (h,s)=hud_visibility(false,true,true,true);assert!(!h&&s);let mut r=Reveal::default();r.step(h,s,true,0);assert_eq!(r.step(h,s,true,160),1.);assert_eq!(hud_visibility(true,true,false,true).0,true);}
  #[test] fn unverified_input_does_not_hide(){let (hard,soft)=hud_visibility(false,false,false,false);assert_eq!((hard,soft),(false,false));let (hard,soft)=hud_visibility(false,false,true,false);assert!(hard&&!soft);}
 
+}
+
+#[cfg(test)] mod native_cap_sync_tests{use super::*;
+ #[test]fn normal_cap_resyncs_after_buff(){let mut g=Gauge::default();g.update(Some(150.),Some(150.),100.,0);g.update(Some(100.),Some(100.),100.,100);g.sync_known_normal(Some(100.),Some(100.),100.);assert_eq!(g.fill,1.);assert_eq!(g.split,1.);g.update(Some(40.),Some(80.),100.,200);g.sync_known_normal(Some(40.),Some(80.),100.);assert_eq!(g.fill,0.5);}
+ #[test]fn bonus_and_missing_cap_not_overridden(){let mut g=Gauge::default();g.update(Some(80.),Some(150.),100.,0);let before=g.fill;g.sync_known_normal(Some(80.),Some(150.),100.);assert_eq!(g.fill,before);g.sync_known_normal(Some(80.),None,100.);assert_eq!(g.fill,before);}
 }

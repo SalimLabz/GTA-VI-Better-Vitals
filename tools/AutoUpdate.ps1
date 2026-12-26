@@ -43,12 +43,13 @@ try{
         $fg=[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(255,235,239,243))
         $accent=[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(255,91,201,156))
         $font=[Drawing.Font]::new('Segoe UI',27,[Drawing.FontStyle]::Bold,[Drawing.GraphicsUnit]::Pixel)
-        $sub=[Drawing.Font]::new('Segoe UI',24,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+        $sub=[Drawing.Font]::new('Segoe UI',24,[Drawing.FontStyle]::Bold,[Drawing.GraphicsUnit]::Pixel)
         try {
             $g.Clear([Drawing.Color]::Transparent)
             $g.FillRectangle($bg,0,0,740,164);$g.FillRectangle($accent,0,0,8,164)
-            $g.DrawString('Better Vitals - Mise a jour installee',$font,$fg,34,32)
-            $g.DrawString("Version $installed  >  $($verified.version)",$sub,$accent,34,91)
+            $g.DrawString('Better Vitals updated successfully',$font,$fg,34,32)
+            $arrow=[char]0x2192
+            $g.DrawString("v$installed  $arrow  v$($verified.version)",$sub,$accent,34,91)
             $bmp.Save((Join-Path $info.Assets 'update-notice.png'),[Drawing.Imaging.ImageFormat]::Png)
         }finally{$font.Dispose();$sub.Dispose();$bg.Dispose();$fg.Dispose();$accent.Dispose();$g.Dispose();$bmp.Dispose()}
         Set-Content -LiteralPath (Join-Path $info.Assets 'update-notice.txt') -Value "$installed $($verified.version)" -Encoding ASCII

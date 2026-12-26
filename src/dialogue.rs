@@ -26,9 +26,9 @@ impl Schedule{
   self.phase=(self.phase+1)%3;Some(s)
  }
 }
-pub struct DialogueSurvey{path:PathBuf,s:Schedule,rows:String,initialized:bool}
+pub struct DialogueSurvey{path:PathBuf,s:Schedule,rows:String,initialized:bool,next_vitals:u64}
 impl DialogueSurvey{
- pub fn new(dir:PathBuf)->Self{Self{path:dir.join("dialogue-probe.csv"),s:Schedule::default(),rows:String::with_capacity(24_000),initialized:false}}
+ pub fn new(dir:PathBuf)->Self{Self{path:dir.join("dialogue-probe.csv"),s:Schedule::default(),rows:String::with_capacity(24_000),initialized:false,next_vitals:0}}
  pub fn running(&self)->bool{self.s.running}
  fn row(&mut self,now:u64,event:&str,signal:&str,value:&str,us:u128,ctx:[bool;3]){
   use std::fmt::Write as _;
@@ -37,9 +37,21 @@ impl DialogueSurvey{
  pub fn press(&mut self,now:u64,ctx:[bool;3])->String{
   let was=self.s.running;
   if !self.s.press(now){return "BV dialogue probe: session or marker limit reached".into()}
-  if !was{self.rows.clear();}
+  if !was{self.rows.clear();self.next_vitals=now;}
   self.row(now,"mark","","",0,ctx);
   if was{format!("BV dialogue probe: marker {}",self.s.marker)}else{"BV dialogue probe: recording 60 seconds; F12 marks actual radar changes".into()}
+ }
+ // Record values already read by the regular HUD; no new native calls.
+ pub fn vitals(&mut self,now:u64,model:u64,value:[Option<f32>;3],max:[Option<f32>;2],base:[f32;3],fill:[f32;3],boost:bool,ctx:[bool;3]){
+  if !self.running()||now<self.next_vitals{return}
+  self.next_vitals=now+1000;
+  self.row(now,"vitals","model",&model.to_string(),0,ctx);
+  self.row(now,"vitals","boost",&(boost as u8).to_string(),0,ctx);
+  for (i,name) in ["health","stamina","focus"].iter().enumerate(){
+   for (label,v) in [("raw",value[i]),("base",Some(base[i])),("fill",Some(fill[i])),("native_max",if i<2{max[i]}else{None})]{
+    self.row(now,"vitals",&format!("{name}_{label}"),&v.map(|n|n.to_string()).unwrap_or_default(),0,ctx);
+   }
+  }
  }
  pub fn stop(&mut self,now:u64,reason:&str,ctx:[bool;3])->String{
   if !self.s.running{return "BV dialogue probe: inactive".into()}

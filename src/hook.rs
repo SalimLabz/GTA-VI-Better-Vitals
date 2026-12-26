@@ -248,18 +248,31 @@ impl AdrenalineProbe {
     }
 }
 
-// A one-time texture generated locally by a completed update. Reuse the
-// existing, verified texture ABI; no game notification native is guessed.
-struct UpdateNotice {texture:i32, start:Option<u64>, receipt:PathBuf}
+// Draw the English notice directly from the verified receipt. This works even
+// when the preceding version of AutoUpdate.ps1 produced a French PNG.
+type NoticeRect=extern "C" fn(f32,f32,f32,f32,u32);
+type NoticeText=extern "C" fn(*const c_char,f32,f32,f32,u32,i32,i32);
+type NoticeFont=extern "C" fn(*const c_char,i32,i32)->i32;
+struct UpdateNotice {texture:Option<i32>,draw_api:Option<(NoticeRect,NoticeText,i32)>,version:CString,start:Option<u64>,receipt:PathBuf}
 impl UpdateNotice {
  fn load(a:&Api,dir:&std::path::Path)->Option<Self>{
   let receipt=dir.join("update-notice.txt");
   let text=std::fs::read_to_string(&receipt).ok()?;
   let mut v=text.split_whitespace();let old=v.next()?;let new=v.next()?;
-  if old==new||new!=env!("CARGO_PKG_VERSION")||v.next().is_some()||!dir.join("update-notice.png").is_file(){return None}
-  let path=CString::new("BetterVitals/update-notice.png").ok()?;
-  let texture=(a.texture)(path.as_ptr());if texture<0{return None}
-  (a.preload)(&texture,1);Some(Self{texture,start:None,receipt})
+  let parts=old.split('.').collect::<Vec<_>>();
+  if old==new||new!=env!("CARGO_PKG_VERSION")||v.next().is_some()||!(2..=4).contains(&parts.len())||old.len()>20||parts.iter().any(|p|p.is_empty()||!p.bytes().all(|b|b.is_ascii_digit())){return None}
+  let version=CString::new(format!("v{old}  →  v{new}")).ok()?;
+  let draw_api=unsafe{sym::<NoticeRect>(b"drawRect\0").zip(sym::<NoticeText>(b"drawTextFont\0"))}.map(|(r,t)|{
+   let font=unsafe{sym::<NoticeFont>(b"createFont\0")}.map(|f|f(b"Segoe UI\0".as_ptr().cast(),700,0)).filter(|n|*n>=0).unwrap_or(2);
+   (r,t,font)
+  });
+  let texture=if draw_api.is_none(){
+   if !dir.join("update-notice.png").is_file(){return None}
+   let path=CString::new("BetterVitals/update-notice.png").ok()?;
+   let t=(a.texture)(path.as_ptr());if t<0{return None}
+   (a.preload)(&t,1);Some(t)
+  }else{None};
+  Some(Self{texture,draw_api,version,start:None,receipt})
  }
  fn draw(&mut self,a:&Api,now:u64,visible:bool)->bool{
   if !visible{if self.start.is_some_and(|t|now.saturating_sub(t)>=6500){let _=std::fs::remove_file(&self.receipt);return true}return false}
@@ -267,7 +280,13 @@ impl UpdateNotice {
   let dt=now.saturating_sub(start);
   if dt>=6500{let _=std::fs::remove_file(&self.receipt);return true}
   let alpha=(dt as f32/250.).min(1.).min((6500-dt)as f32/350.);
-  (a.draw)(self.texture,1480./1920.,65./1080.,370./1920.,82./1080.,alpha);
+  if let Some((rect,text,font))=self.draw_api{
+   let color=|rgb:u32,a:f32|(rgb<<8)|((a*alpha*255.).round() as u32);
+   rect(0.745,0.060,0.235,0.078,color(0x13171D,0.88));
+   rect(0.745,0.060,0.003,0.078,color(0x5BC99C,1.));
+   text(b"Better Vitals updated successfully\0".as_ptr().cast(),0.758,0.070,0.018,color(0xEBEFF3,1.),0,font);
+   text(self.version.as_ptr(),0.758,0.104,0.021,color(0x5BC99C,1.),0,font);
+  }else if let Some(t)=self.texture{(a.draw)(t,1480./1920.,65./1080.,370./1920.,82./1080.,alpha);}
   false
  }
 }
@@ -287,7 +306,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.4 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.5 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -343,7 +362,13 @@ extern "C" fn run(){
    if confirm {confirm_until=0;a.message(&format!("BV focus calibration model={model} raw={focus:?} base={}",bases[2]));}
    if diag&&diag_count<240&&focus_diag!=Some((model,bases[2])){focus_diag=Some((model,bases[2]));a.message(&format!("BV focus model={model} raw={focus:?} base={}",bases[2]));diag_count+=1;}
    if old_bases[0]!=bases[0]{damage=Damage::default();}
-   for (i,v) in [a.i(HEALTH,&p),a.f(STAMINA,&p),focus].into_iter().enumerate(){gauges[i].update(v,if i<2{max[i]}else{None},bases[i],now);}
+   let values=[a.i(HEALTH,&p),a.f(STAMINA,&p),focus];
+   for (i,v) in values.into_iter().enumerate(){
+    let cap=if i<2{max[i]}else{None};
+    gauges[i].update(v,cap,bases[i],now);
+    if i<2&&!adrenaline.state.gold{gauges[i].sync_known_normal(v,cap,bases[i]);}
+   }
+   survey.vitals(now,model,values,max,bases,[gauges[0].fill,gauges[1].fill,gauges[2].fill],adrenaline.state.gold,survey_context);
   }
   // Do not probe during startup/menus, or while the regular health gauge is unknown.
   if armor_supported && alpha>=0.99 && gauges[0].known && !hard && (!soft||wheel) && visible && now.saturating_sub(stable_at)>=5000 {
