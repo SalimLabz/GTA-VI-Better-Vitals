@@ -19,6 +19,7 @@ const PLAYER:u64=0x6471F11FF69D8A77;const EXISTS:u64=0xD1F0E9882BD42914;const DE
 const HEALTH:u64=0x158C3F087DC97878;const MAX_HEALTH:u64=0x92E8F3C3EA28A89F;const STAMINA:u64=0x76C5574A88A5E358;const MAX_STAMINA:u64=0x49EC11AA34BD501D;
 const ARMOR_TOTAL:u64=0x6FC6758E4241EB7C;const ARMOR_MAX_ZONE:u64=0x9B2B5774602469A3;
 const INV_ID:u64=0x5C09919CEC2DCB5D;const INV_COUNT:u64=0x0368842118780FA2;const ADRENALINE_ITEM:u64=0x11B52F05;const STAMINA_DEPLETION:u64=0xA65F76A47DA0922A;const STAMINA_RECHARGE:u64=0x09CB540F1897814D;
+const ATTRIBUTE_RANK:u64=0xD6FBF21F5B371DC1;
 const ABILITY:u64=0xA062B76B21937A68;const FOCUS:u64=0xCB46515410D66217;
 const FOV:u64=0x311391AF095691A5;const AIM:u64=0x46F61F889670BA90;const CINEMA:u64=0xCE552407408387F8;const GAME_CAM:u64=0xB7CB1BED799F158E;const FADED:u64=0x20D007B80AB8D37F;const TIMER:u64=0x582C0998B0981713;
 const ITEM:u64=0x390A1492955C235D;const TASK:u64=0x0742F4121381B7F0;
@@ -330,7 +331,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.10 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.11 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -338,11 +339,15 @@ extern "C" fn run(){
  a.message(&format!("Better Vitals Armor: native availability total_and_max={}",armor_supported));
  a.message(&format!("Better Vitals Adrenaline: native availability {:?}",adrenaline_supported));
  let diag=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="radar_diagnostic=0")).unwrap_or(true);let mut previous_ui=None;let mut diag_count=0;let mut diag_next=0;let mut focus_diag=None;
+ let mut ranked=RankedFocus::default();let mut next_rank=0;
+ let mut rank_enabled=(a.exists)(ATTRIBUTE_RANK)!=0&&std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="focus_rank=0")).unwrap_or(true);
+ let mut rank_diag=None;let mut rank_diag_count=0;
+ a.message(&format!("BV Focus: rank-33 capacity reader enabled={rank_enabled}"));
  let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;let mut confirm_until=0;
  loop{
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
   let keys=KEYS.swap(0,O::Relaxed);
-  if keys&1!=0{cal.reset_focus();max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
+  if keys&1!=0{cal.reset_focus();ranked=RankedFocus::default();next_rank=0;rank_diag=None;max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
   if keys&4!=0{confirm_until=now+1500;}
   if !active{if let Some(r)=&renderer{r.publish(0,&[]);}if let Some(r)=&mut legacy_radar{r.tick(now);}if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
@@ -350,7 +355,7 @@ extern "C" fn run(){
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
-   if new!=p||!good{confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();audio.reset();reveal=Reveal::default();max=[None;2];next_max=0;next_sample=0;}
+   if new!=p||!good{confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;rank_diag=None;audio.reset();reveal=Reveal::default();max=[None;2];next_max=0;next_sample=0;}
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
    cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
   }
@@ -386,10 +391,22 @@ extern "C" fn run(){
    next_sample=now+75;
    if now>=next_max{next_max=now+150;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];}
    let focus=if a.boolean(ABILITY,&[p[0],p[1],0])==Some(true){a.f(FOCUS,&[p[0],p[1],0])}else{None};
-   if now.saturating_sub(stable_at)>=5000 {adrenaline.sample(&a,p,now,max,focus,cal.last[2],adrenaline_supported);}
+   // ViceHook SDK ATTRIBUTE::GET_ATTRIBUTE_RANK(Entity,int). Only the
+   // documented read-only rank for Special Max (33); no guessed memory offsets.
+   if rank_enabled&&now>=next_rank&&focus.is_some(){
+    next_rank=now+300;
+    let t=Instant::now();
+    let r=a.u(ATTRIBUTE_RANK,&[p[0],p[1],33]).map(|v|v as i32);
+    if t.elapsed().as_micros()>5000{rank_enabled=false;ranked.observe(None);a.message("BV Focus: slow rank read; disabled until restart");}
+    else{ranked.observe(r);}
+   }
+   if now.saturating_sub(stable_at)>=5000 {adrenaline.sample(&a,p,now,max,focus,ranked.capacity().unwrap_or(cal.last[2]),adrenaline_supported);}
    let old_bases=cal.last;
    let confirm=confirm_until>now&&focus.is_some_and(|v|v>0.01)&&!adrenaline.state.gold&&now>=cal.blocked_until;
-   let bases=cal.bases(model,max,focus,adrenaline.state.gold,confirm,now);
+   if confirm{if let Some(v)=focus{ranked.confirm(v);}}
+   // Do not write inferred rank capacity into the old fallback calibration.
+   let mut bases=cal.bases(model,max,if ranked.capacity().is_none()||confirm{focus}else{None},adrenaline.state.gold,confirm,now);
+   if let Some(cap)=ranked.capacity(){bases[2]=cap;}
    if confirm {confirm_until=0;a.message(&format!("BV focus calibration model={model} raw={focus:?} base={}",bases[2]));}
    if diag&&diag_count<240&&focus_diag!=Some((model,bases[2])){focus_diag=Some((model,bases[2]));a.message(&format!("BV focus model={model} raw={focus:?} base={}",bases[2]));diag_count+=1;}
    if old_bases[0]!=bases[0]{damage=Damage::default();}
@@ -399,7 +416,12 @@ extern "C" fn run(){
     gauges[i].update(v,cap,bases[i],now);
     if i<2{gauges[i].sync_native_cap(v,cap,bases[i]);}else{gauges[i].sync_focus(v,bases[i]);}
    }
-   survey.vitals(now,model,values,max,bases,[gauges[0].fill,gauges[1].fill,gauges[2].fill],adrenaline.state.gold,survey_context);
+   let fills=[gauges[0].fill,gauges[1].fill,gauges[2].fill];
+   if diag&&rank_diag_count<120&&rank_diag!=Some((model,ranked.rank,max,bases[2])){
+    rank_diag=Some((model,ranked.rank,max,bases[2]));rank_diag_count+=1;
+    a.message(&format!("BV vitals model={model} special_max_rank={:?} rank_capacity={:?} raw={values:?} native_max={max:?} base={bases:?} fill={fills:?} boost={}",ranked.rank,ranked.capacity(),adrenaline.state.gold));
+   }
+   survey.vitals(now,model,values,max,bases,fills,adrenaline.state.gold,survey_context,ranked.rank,ranked.capacity());
   }
   // Do not probe during startup/menus, or while the regular health gauge is unknown.
   if armor_supported && alpha>=0.99 && gauges[0].known && !hard && (!soft||wheel) && visible && now.saturating_sub(stable_at)>=5000 {

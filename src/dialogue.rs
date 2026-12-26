@@ -42,11 +42,13 @@ impl DialogueSurvey{
   if was{format!("BV dialogue probe: marker {}",self.s.marker)}else{"BV dialogue probe: recording 60 seconds; F12 marks actual radar changes".into()}
  }
  // Record values already read by the regular HUD; no new native calls.
- pub fn vitals(&mut self,now:u64,model:u64,value:[Option<f32>;3],max:[Option<f32>;2],base:[f32;3],fill:[f32;3],boost:bool,ctx:[bool;3]){
+ pub fn vitals(&mut self,now:u64,model:u64,value:[Option<f32>;3],max:[Option<f32>;2],base:[f32;3],fill:[f32;3],boost:bool,ctx:[bool;3],focus_rank:Option<i32>,rank_capacity:Option<f32>){
   if !self.running()||now<self.next_vitals{return}
   self.next_vitals=now+1000;
   self.row(now,"vitals","model",&model.to_string(),0,ctx);
   self.row(now,"vitals","boost",&(boost as u8).to_string(),0,ctx);
+  self.row(now,"vitals","focus_special_max_rank",&focus_rank.map(|v|v.to_string()).unwrap_or_default(),0,ctx);
+  self.row(now,"vitals","focus_rank_capacity",&rank_capacity.map(|v|v.to_string()).unwrap_or_default(),0,ctx);
   for (i,name) in ["health","stamina","focus"].iter().enumerate(){
    for (label,v) in [("raw",value[i]),("base",Some(base[i])),("fill",Some(fill[i])),("native_max",if i<2{max[i]}else{None})]{
     self.row(now,"vitals",&format!("{name}_{label}"),&v.map(|n|n.to_string()).unwrap_or_default(),0,ctx);

@@ -523,3 +523,51 @@ impl FocusCapacity {
   assert!(refill(&mut p,&mut b,7000,4.,7.));approx(b,7.);
  }
 }
+
+// Menyoo DX12 documents attribute 33 as Special Max, on a 0..100 scale.
+// Existing video at ranks 50, 75 and 100 corroborates the 0.2 units/rank
+// conversion. This remains a derived capacity, not a native max getter.
+pub fn rank_focus_capacity(rank:Option<i32>)->Option<f32>{
+    rank.filter(|r|(1..=100).contains(r)).map(|r|r as f32/5.)
+}
+#[derive(Default)]
+pub struct RankedFocus {pub rank:Option<i32>, manual:Option<f32>}
+impl RankedFocus {
+    pub fn observe(&mut self,rank:Option<i32>){
+        let rank=rank.filter(|r|(0..=100).contains(r));
+        if self.rank!=rank{self.manual=None;}
+        self.rank=rank;
+    }
+    pub fn capacity(&self)->Option<f32>{
+        rank_focus_capacity(self.rank).map(|cap|self.manual.unwrap_or(cap))
+    }
+    pub fn confirm(&mut self,v:f32){
+        if rank_focus_capacity(self.rank).is_some()&&v.is_finite()&&v>0.01{self.manual=Some(v);}
+    }
+}
+#[cfg(test)] mod ranked_focus_tests {
+    use super::*;
+    #[test] fn video_levels_and_general_rank(){
+        for (r,cap) in [(25,5.),(50,10.),(55,11.),(75,15.),(100,20.)]{assert_eq!(rank_focus_capacity(Some(r)),Some(cap));}
+        for r in [None,Some(0),Some(-1),Some(101)]{assert_eq!(rank_focus_capacity(r),None);}
+    }
+    #[test] fn both_upgrades_and_downgrades_ignore_stale_base(){
+        let mut g=Gauge::default();let mut r=RankedFocus::default();
+        for (i,(rank,raw,want)) in [(50,10.,1.),(75,7.5,0.5),(75,15.,1.),(100,20.,1.),(25,2.5,0.5),(25,5.,1.)].into_iter().enumerate(){
+            r.observe(Some(rank));let b=r.capacity().unwrap();g.update(Some(raw),None,b,i as u64*300);g.sync_focus(Some(raw),b);
+            assert!((g.fill-want).abs()<0.0001);
+        }
+    }
+    #[test] fn rank_manual_override_is_scoped_and_invalid_read_clears_it(){
+        let mut r=RankedFocus::default();r.observe(Some(50));r.confirm(11.);assert_eq!(r.capacity(),Some(11.));
+        r.observe(Some(50));assert_eq!(r.capacity(),Some(11.));
+        r.observe(Some(75));assert_eq!(r.capacity(),Some(15.));
+        r.observe(None);assert_eq!(r.capacity(),None);
+        r.observe(Some(50));assert_eq!(r.capacity(),Some(10.));
+    }
+    #[test] fn ranked_base_preserves_overcharge_then_recovers(){
+        let mut g=Gauge::default();let b=rank_focus_capacity(Some(50)).unwrap();
+        g.update(Some(15.),None,b,0);g.sync_focus(Some(15.),b);assert!((g.split-2./3.).abs()<0.0001);
+        g.update(Some(5.),None,b,300);g.sync_focus(Some(5.),b);assert_eq!(g.fill,0.5);assert_eq!(g.split,1.);
+    }
+}
