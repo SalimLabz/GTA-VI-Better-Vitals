@@ -270,7 +270,7 @@ function Apply-Install($Info,[string]$Source,$Release,[bool]$Heartbeat){
         $value=if($Heartbeat){'1'}else{'0'}
         Set-Content -LiteralPath (Join-Path $new 'settings.ini') -Value (($content+[Environment]::NewLine+"heartbeat=$value").Trim()) -Encoding ASCII
         Import-Calibration $Info $new
-        foreach($name in @("calibration-v22.txt","calibration-v221.txt")){
+        foreach($name in @("calibration-v22.txt","calibration-v221.txt","calibration-v229.txt")){
             $cal=Join-Path $Info.Assets $name
             if(Test-Path -LiteralPath $cal -PathType Leaf){Copy-Item -LiteralPath $cal -Destination $new -Force}
         }

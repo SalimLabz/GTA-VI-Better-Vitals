@@ -171,13 +171,28 @@ fn calibration_rows(path:&std::path::Path)->[Baseline;8]{
  let mut rows=[Baseline::default();8];
  if let Ok(text)=std::fs::read_to_string(path){for (i,l) in text.lines().take(8).enumerate(){let v:Vec<_>=l.split_whitespace().collect();if v.len()==4||v.len()==5{if let (Ok(model),Ok(h),Ok(st),Ok(f))=(v[0].parse::<u64>(),v[1].parse::<f32>(),v[2].parse::<f32>(),v[3].parse::<f32>()){if model!=0&&[h,st,f].iter().all(|v|v.is_finite()&&*v>=0.&&*v<=10000.){rows[i]=Baseline{model,health:h,stamina:st,focus:f,focus_confirmed:v.get(4)==Some(&"1")};}}}}}rows
 }
+// 2.2.9's installed updater preserves older files but did not yet know
+// calibration-v229.txt. On a direct 2.2.9 upgrade, recover the newest
+// manager-owned backup, only when the current calibration file is absent.
+fn recover_229(dir:&std::path::Path)->Option<PathBuf>{
+ let root=dir.parent()?.parent()?.join("BetterVitals-Backups");
+ let newest=std::fs::read_dir(root).ok()?.filter_map(Result::ok)
+  .filter(|e|e.file_type().is_ok_and(|t|t.is_dir())).map(|e|e.path()).max()?;
+ let assets=newest.join("BetterVitals");
+ let marker=std::fs::read_to_string(assets.join("bettervitals-install.json")).ok()?;
+ if !marker.contains("2.2.9")||!marker.contains("gta-vi-better-vitals"){return None}
+ let path=assets.join("calibration-v229.txt");
+ calibration_rows(&path).iter().any(|r|r.model!=0).then_some(path)
+}
 impl Cal{
  fn new(dir:PathBuf)->Self{
   let legacy=calibration_rows(&dir.join("calibration.txt"));
   let fresh=!dir.join("calibration-v229.txt").is_file();
   let old221=dir.join("calibration-v221.txt").is_file();
-  let mut rows=calibration_rows(&dir.join(if !fresh{"calibration-v229.txt"}else if old221{"calibration-v221.txt"}else{"calibration-v22.txt"}));
-  if fresh&&!old221{for row in rows.iter_mut().filter(|r|r.model!=0&&((r.focus-10.).abs()<0.01||r.focus==0.)){if let Some(old)=legacy.iter().find(|r|r.model==row.model&&r.focus>0.&&(r.focus-10.).abs()>0.01){row.focus=old.focus;}}}
+  let recovered=if fresh{recover_229(&dir)}else{None};
+  let source=recovered.clone().unwrap_or_else(||dir.join(if !fresh{"calibration-v229.txt"}else if old221{"calibration-v221.txt"}else{"calibration-v22.txt"}));
+  let mut rows=calibration_rows(&source);
+  if fresh&&!old221&&recovered.is_none(){for row in rows.iter_mut().filter(|r|r.model!=0&&((r.focus-10.).abs()<0.01||r.focus==0.)){if let Some(old)=legacy.iter().find(|r|r.model==row.model&&r.focus>0.&&(r.focus-10.).abs()>0.01){row.focus=old.focus;}}}
   Self{rows,legacy,dir,dirty:fresh,last_save:0,learn:[LearnMax::default();3],refill:FocusCapacity::default(),last:[0.,0.,10.],blocked_until:0}
  }
  fn reset_focus(&mut self){self.learn=[LearnMax::default();3];self.refill=FocusCapacity::default();self.last=[0.,0.,10.];self.blocked_until=0;}
@@ -315,7 +330,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.9 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.10 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -429,5 +444,25 @@ mod calibration_229_tests {
   let rows=calibration_rows(&dir.join("calibration-v229.txt"));
   assert_eq!(rows[0].focus,11.);assert_eq!(rows[1].focus,5.);
   std::fs::remove_dir_all(dir).unwrap();
+ }
+}
+
+#[cfg(test)]
+mod recovery_2210_tests{
+ use super::*;
+ #[test]fn newest_229_backup_is_restored_and_existing_file_wins(){
+  let root=std::env::temp_dir().join(format!("bv2210-recover-{}",std::process::id()));
+  let _=std::fs::remove_dir_all(&root);
+  let dir=root.join("mods/BetterVitals");std::fs::create_dir_all(&dir).unwrap();
+  std::fs::write(dir.join("calibration-v221.txt"),"12 25 17 20 0").unwrap();
+  let backup=root.join("BetterVitals-Backups/20261226-180000-aabbccdd/BetterVitals");
+  std::fs::create_dir_all(&backup).unwrap();
+  std::fs::write(backup.join("bettervitals-install.json"),r#"{"id":"gta-vi-better-vitals","version":"2.2.9"}"#).unwrap();
+  std::fs::write(backup.join("calibration-v229.txt"),"12 25 17 11 1").unwrap();
+  let mut c=Cal::new(dir.clone());assert_eq!(c.rows[0].focus,11.);c.save(6000);
+  assert_eq!(calibration_rows(&dir.join("calibration-v229.txt"))[0].focus,11.);
+  std::fs::write(dir.join("calibration-v229.txt"),"12 25 17 12 1").unwrap();
+  assert_eq!(Cal::new(dir).rows[0].focus,12.);
+  std::fs::remove_dir_all(root).unwrap();
  }
 }
