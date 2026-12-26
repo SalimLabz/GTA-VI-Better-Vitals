@@ -1,8 +1,6 @@
 //! ViceHook 0.18 C ABI, Windows x64 only. All native calls run on its script fiber.
 use crate::{core::*,ui::Ui};
 use std::{ffi::{c_void,c_char,CString},path::PathBuf,sync::atomic::{AtomicU32,AtomicUsize,Ordering as O},time::Instant};
-#[link(name="user32")]
-extern "system" {fn GetAsyncKeyState(vk:i32)->i16;}
 type Module=*mut c_void;
 type Key=extern "C" fn(u32,u16,u8,i32,i32,i32,i32);
 type Event=extern "C" fn(*const c_char,*const c_char,*mut c_void);
@@ -25,7 +23,7 @@ const FOV:u64=0x311391AF095691A5;const AIM:u64=0x46F61F889670BA90;const CINEMA:u
 const ITEM:u64=0x390A1492955C235D;const TASK:u64=0x0742F4121381B7F0;
 const REQUIRED:[u64;10]=[PLAYER,EXISTS,DEAD,MODEL,HEALTH,MAX_HEALTH,STAMINA,MAX_STAMINA,ABILITY,FOCUS];
 static MODULE:AtomicUsize=AtomicUsize::new(0);static KEYS:AtomicU32=AtomicU32::new(0);static MENU:AtomicU32=AtomicU32::new(0);static REGISTERED:AtomicU32=AtomicU32::new(0);static SOUND:AtomicU32=AtomicU32::new(0);
-extern "C" fn key(k:u32,_:u16,_:u8,_:i32,_:i32,was:i32,up:i32){if was==0&&up==0{match k{0x21=>{KEYS.fetch_xor(1,O::Relaxed);},0x22=>{KEYS.fetch_or(4,O::Relaxed);},0x1b|0x4d=>{KEYS.fetch_or(2,O::Relaxed);},_=>{}}}}
+extern "C" fn key(k:u32,_:u16,_:u8,_:i32,_:i32,was:i32,up:i32){if was==0&&up==0{match k{0x21=>{KEYS.fetch_xor(1,O::Relaxed);},0x22=>{KEYS.fetch_or(4,O::Relaxed);},0x79=>{KEYS.fetch_or(8,O::Relaxed);},0x1b|0x4d=>{KEYS.fetch_or(2,O::Relaxed);},_=>{}}}}
 extern "C" fn opened(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(1,O::Relaxed);}
 extern "C" fn closed(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(0,O::Relaxed);}
 #[no_mangle] pub extern "system" fn DllMain(m:Module,reason:u32,_:*mut c_void)->i32 {unsafe{
@@ -137,15 +135,15 @@ impl Audio{
   else if t>0.&&now-self.last_vol>=50{self.last_vol=now;if let Some((_,_,v))=self.api{let id=SOUND.load(O::Relaxed);if id!=0{v(id,gain);}}}
  }
 }
-#[derive(Default)] struct Context{inspect:Latch,npc:NpcInspect,cam:Latch,free_fov:Option<f32>,entry_fov:Option<f32>,fov_at:u64,game_time:Option<u64>,changed:u64,black:bool,cinema:bool,paused:bool}
+#[derive(Default)] struct Context{inspect:Latch,cam:Latch,free_fov:Option<f32>,entry_fov:Option<f32>,fov_at:u64,game_time:Option<u64>,changed:u64,black:bool,cinema:bool,paused:bool}
 impl Context{
- fn sample(&mut self,a:&Api,p:[u64;2],now:u64,optional:&[bool;6],stable:bool,ui_busy:bool,rmb:bool){
+ fn sample(&mut self,a:&Api,p:[u64;2],now:u64,optional:&[bool;6],stable:bool,ui_busy:bool){
   if optional[0]{self.black=a.boolean(FADED,&[])==Some(true);}
   let game=if optional[1]{a.boolean(GAME_CAM,&[])}else{None};
   let cinema=if optional[2]{a.boolean(CINEMA,&[])}else{None};self.cinema=cinema==Some(true);
   self.cam.step(game.map(|v|!v),now,250,1000);
   if optional[3]{if let Some(t)=a.u(TIMER,&[]).map(|v|v as u32 as u64){if self.game_time!=Some(t){self.changed=now;self.game_time=Some(t);}self.paused=now.saturating_sub(self.changed)>=350;}}
-  if !stable{self.npc=NpcInspect::default();return}
+  if !stable{return}
   let state=if optional[4]{a.u(ITEM,&p).map(|v|v as u32)}else{None};
   if state==Some(0x949C9049){
    if !self.inspect.active{let f=a.f(FOV,&[]);self.entry_fov=f.filter(|f|self.free_fov.is_some_and(|b|(f-b).abs()>=1.5)&&now.saturating_sub(self.fov_at)<3000);}
@@ -157,10 +155,7 @@ impl Context{
    let evidence=if actual{Some(true)}else if hold{None}else if state==Some(0){Some(false)}else{None};
    self.inspect.step(evidence,now,850,5000);if !self.inspect.active{self.entry_fov=None;}
   }else if state==Some(0)&&!ui_busy&&!self.cinema&&!self.cam.active&&now>=self.fov_at+1000{self.free_fov=a.f(FOV,&[]);self.fov_at=now;}
-  // Ordinary dialogue is not a radar-hide signal (live screenshot).
-  // RMB inspection fallback uses the existing camera native only.
-  let aim=if rmb{a.boolean(AIM,&[])}else{None};
-  self.npc.step(rmb,aim,!self.cinema&&!self.black,now);
+  // Neither dialogue nor RMB is a reliable radar-hide signal.
  }
 }
 // Observed maximum changes require continuous, boost-free evidence before promotion.
@@ -283,12 +278,12 @@ extern "C" fn run(){
  crate::updater::start(&dir);
  let mut notice=UpdateNotice::load(&a,&dir);
  let enabled=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="heartbeat=0")).unwrap_or(true);
- let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();
+ let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut survey=crate::ui::HudSurvey::new(dir.clone());
  let optional=[FADED,GAME_CAM,CINEMA,TIMER,ITEM,TASK].map(|id|(a.exists)(id)!=0);
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.1 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.2 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -305,18 +300,19 @@ extern "C" fn run(){
   if keys&4!=0{confirm_until=now+1500;}
   if !active{(a.wait)(30);continue;}
   ui.tick(now);
+  if keys&8!=0{a.message(survey.begin(&ui,now));}
+  if let Some(msg)=survey.tick(&ui,now){a.message(&msg);}
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
    if new!=p||!good{confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();audio.reset();reveal=Reveal::default();max=[None;2];next_max=0;next_sample=0;}
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
-   let rmb=good&&!ui.wheel&&!ui.explicit_hard&&(a.view)()!=0&&unsafe{GetAsyncKeyState(2)<0};
-   cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft,rmb);
+   cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
   }
   let wheel=ui.wheel;
   let blocking=!valid||MENU.load(O::Relaxed)!=0||now<prehide||ui.explicit_hard||cx.black||cx.cinema;
-  let (hard,soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active||cx.npc.active,wheel);
-  if diag&&diag_count<240&&now>=diag_next {let current=(ui.observed,blocking,soft,wheel,cx.inspect.active,cx.npc.active);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} blocking={} generic={} wheel={} item={} npc={}",current.0,blocking,soft,wheel,current.4,current.5));previous_ui=Some(current);diag_count+=1;diag_next=now+250;}}
+  let (hard,soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active,wheel);
+  if diag&&diag_count<240&&now>=diag_next {let current=(ui.observed,blocking,soft,wheel,cx.inspect.active);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} blocking={} generic={} wheel={} item={}",current.0,blocking,soft,wheel,current.4));previous_ui=Some(current);diag_count+=1;diag_next=now+250;}}
   let visible=(a.view)()!=0;
   let alpha=reveal.step(hard||!visible,soft,wheel,now);
   if now>=next_sample&&!hard&&(!soft||wheel)&&visible {

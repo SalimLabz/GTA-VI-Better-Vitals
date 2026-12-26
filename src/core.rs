@@ -408,21 +408,12 @@ impl FocusRefill {
 pub fn hud_visibility(blocking:bool,generic:bool,inspection:bool,wheel:bool)->(bool,bool) {
  (blocking||(!wheel&&inspection),generic)
 }
-// RMB without an actual aim camera is a bounded fallback for NPC interaction.
-// Require two contextual observations to avoid hiding on the first aim frame.
-#[derive(Default)]
-pub struct NpcInspect {since:Option<u64>,pub active:bool}
-impl NpcInspect {
- pub fn step(&mut self,rmb:bool,aim:Option<bool>,eligible:bool,now:u64) {
-  if rmb&&aim==Some(false)&&eligible {let t=*self.since.get_or_insert(now);self.active=now.saturating_sub(t)>=100;}
-  else {*self=Self::default();}
- }
-}
 #[cfg(test)] mod regression_221 {
  use super::*;
  #[test] fn focus_full_below_default_after_refill(){let mut f=FocusRefill::default();let mut b=10.;for i in 0..=10 {f.observe(&mut b,Some(4.+i as f32*0.1),false,false,i*100);}for t in (1100..=6100).step_by(100){f.observe(&mut b,Some(5.),false,false,t);}assert_eq!(b,5.);let mut g=Gauge::default();g.update(Some(5.),None,b,6200);assert_eq!(g.fill,1.);}
  #[test] fn static_partial_does_not_learn_and_confirmation_works(){let mut f=FocusRefill::default();let mut b=10.;for t in (0..=8000).step_by(100){assert!(!f.observe(&mut b,Some(5.),false,false,t));}assert!(f.observe(&mut b,Some(5.),false,true,8100));assert_eq!(b,5.);}
  #[test] fn no_calibration_during_boost(){let mut f=FocusRefill::default();let mut b=10.;assert!(!f.observe(&mut b,Some(15.),true,true,10));assert_eq!(b,10.);}
  #[test] fn wheel_over_generic_suppression_but_not_real_menu(){let (h,s)=hud_visibility(false,true,true,true);assert!(!h&&s);let mut r=Reveal::default();r.step(h,s,true,0);assert_eq!(r.step(h,s,true,160),1.);assert_eq!(hud_visibility(true,true,false,true).0,true);}
- #[test] fn inspection_not_normal_aim(){let mut n=NpcInspect::default();n.step(true,Some(false),true,0);assert!(!n.active);n.step(true,Some(false),true,125);assert!(n.active);n.step(true,Some(true),true,250);assert!(!n.active);n.step(true,None,true,375);assert!(!n.active);}
+ #[test] fn unverified_input_does_not_hide(){let (hard,soft)=hud_visibility(false,false,false,false);assert_eq!((hard,soft),(false,false));let (hard,soft)=hud_visibility(false,false,true,false);assert!(hard&&!soft);}
+
 }
