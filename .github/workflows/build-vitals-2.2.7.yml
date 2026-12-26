@@ -27,7 +27,9 @@ jobs:
         shell: pwsh
         run: |
           $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-          & $csc /nologo /target:winexe /platform:x64 /unsafe /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll /out:target/x86_64-pc-windows-msvc/release/radar_renderer.exe tools/RadarRenderer.cs
+          $source=(Resolve-Path -LiteralPath 'tools\RadarRenderer.cs').Path
+          $out=Join-Path (Resolve-Path -LiteralPath 'target\x86_64-pc-windows-msvc\release').Path 'radar_renderer.exe'
+          & $csc /nologo /target:winexe /platform:x64 /unsafe /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$out" $source
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retrieve the original installer and assets
         shell: bash
