@@ -1,5 +1,6 @@
 //! ViceHook 0.18 C ABI, Windows x64 only. All native calls run on its script fiber.
-use crate::{core::*,ui::Ui};
+use crate::{core::*,ui::Ui,render_link::{self,Draw,RenderLink}};
+use std::cell::RefCell;
 use std::{ffi::{c_void,c_char,CString},path::PathBuf,sync::atomic::{AtomicU32,AtomicUsize,Ordering as O},time::Instant};
 type Module=*mut c_void;
 type Key=extern "C" fn(u32,u16,u8,i32,i32,i32,i32);
@@ -29,6 +30,7 @@ extern "C" fn closed(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(
 #[no_mangle] pub extern "system" fn DllMain(m:Module,reason:u32,_:*mut c_void)->i32 {unsafe{
  if reason==1{MODULE.store(m as usize,O::Relaxed);if let Some(f)=sym::<extern "C" fn(Module,extern "C" fn())>(b"scriptRegister\0"){f(m,run);}}
  else if reason==0{
+  render_link::stop_global();
   if REGISTERED.swap(0,O::Relaxed)!=0{if let Some(f)=sym::<extern "C" fn(Key)>(b"keyboardHandlerUnregister\0"){f(key);}}
   if let Some(f)=sym::<extern "C" fn(Module)>(b"scriptUnregister\0"){f(m);}
   // One-shot sounds are automatically stopped by ViceHook on reload.
@@ -52,12 +54,13 @@ const ASSETS:[&str;60]=["base","critical_fill","critical_icon","loss","notch","c
  "gold_focus_icon","gold_focus_fill","gold_focus_join","gold_focus_bonus","gold_focus_bonus_join","gold_focus_gain_icon",
  "armor_left","armor_body","armor_right",
  "health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right"];
-struct Art([i32;60]);
+struct Art([i32;60],RefCell<Vec<Draw>>);
 impl Art{
- fn load(a:&Api)->Option<Self>{let mut ids=[0;60];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}(a.preload)(ids.as_ptr(),60);Some(Self(ids))}
- #[inline] fn draw(&self,a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=59){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{(a.draw)(self.0[id],x/1920.,y/1080.,w/1920.,h/1080.,alpha);}}
+ fn load(a:&Api)->Option<Self>{let mut ids=[0;60];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}(a.preload)(ids.as_ptr(),60);Some(Self(ids,RefCell::new(Vec::with_capacity(64))))}
+ #[inline] fn draw(&self,_a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=59){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{self.1.borrow_mut().push(Draw{id:id as u32,x,y,w,h,alpha});}}
  fn cap(&self,a:&Api,body:usize,cap:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let r=w.min(2.);self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);}
  fn frame(&self,a:&Api,g:&[Gauge;3],d:&Damage,armor:&Armor,now:u64,hud_alpha:f32,beat:Option<u64>,theme:ThemeVisual){
+  self.1.borrow_mut().clear();
   let (shift,armor_y,armor_h)=armor_layout(armor.opacity);
   let fill_y=1056.-shift;
   let icon_y=1055.-shift;
@@ -121,6 +124,9 @@ impl Art{
     self.draw(a,53,x+w-2.,y,2.,h,aa);
    }
   }
+ }
+ fn replay(&self,a:&Api,alpha:f32){
+  for d in self.1.borrow().iter(){if d.alpha*alpha>0.005{(a.draw)(self.0[d.id as usize],d.x/1920.,d.y/1080.,d.w/1920.,d.h/1080.,d.alpha*alpha);}}
  }
 }
 type Play=extern "C" fn(*const c_char,f32,i32)->u32;type Stop=extern "C" fn(u32);type Volume=extern "C" fn(u32,f32);
@@ -296,7 +302,7 @@ extern "C" fn run(){
  let Some(dir)=directory()else{return};let Some(art)=Art::load(&a)else{return};
  crate::updater::start(&dir);
  let mut notice=UpdateNotice::load(&a,&dir);
- let mut radar=crate::radar_link::RadarLink::new(&dir);let mut prior_radar=0;
+ let renderer=RenderLink::new(&dir);let mut legacy_radar=if renderer.is_none(){Some(crate::radar_link::RadarLink::new(&dir))}else{None};let mut prior_radar=0;let mut prior_external=false;
  let enabled=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="heartbeat=0")).unwrap_or(true);
  let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut survey=crate::dialogue::DialogueSurvey::new(dir.clone());
  let subtitle_count=unsafe{sym::<extern "C" fn()->i32>(b"hudSubtitleCount\0")};
@@ -307,7 +313,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.6 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.7 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -322,7 +328,7 @@ extern "C" fn run(){
   if keys&1!=0{cal.reset_focus();max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
   if keys&4!=0{confirm_until=now+1500;}
-  if !active{radar.tick(now);if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
+  if !active{if let Some(r)=&renderer{r.publish(0,&[]);}if let Some(r)=&mut legacy_radar{r.tick(now);}if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
   ui.tick(now);
   if now>=next_context {
    next_context=now+125;
@@ -334,7 +340,11 @@ extern "C" fn run(){
   let wheel=ui.wheel;
   let blocking=!valid||MENU.load(O::Relaxed)!=0||now<prehide||ui.explicit_hard||cx.black||cx.cinema;
   let (mut hard,mut soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active,wheel);
-  let visual_radar=radar.tick(now);
+  let fallback_hidden=hard||soft;
+  let (healthy,external,mut visual_radar)=renderer.as_ref().map(|r|r.status()).unwrap_or((false,false,0));
+  if healthy{legacy_radar=None;}else if now>5000&&legacy_radar.is_none(){legacy_radar=Some(crate::radar_link::RadarLink::new(&dir));}
+  if let Some(r)=&mut legacy_radar{visual_radar=r.tick(now);}
+  if external!=prior_external{a.message(if external{"BV independent renderer ready"}else{"BV independent renderer unavailable; native overlay fallback"});prior_external=external;}
   if visual_radar!=prior_radar{a.message(&format!("BV visual radar: {visual_radar} (0 unavailable, 1 hidden, 2 visible)"));prior_radar=visual_radar;}
   if !wheel && visual_radar!=0{hard=blocking;soft=visual_radar==1;}
   if diag&&diag_count<240&&now>=diag_next {let current=(ui.observed,blocking,soft,wheel,cx.inspect.active);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} blocking={} generic={} wheel={} item={}",current.0,blocking,soft,wheel,current.4));previous_ui=Some(current);diag_count+=1;diag_next=now+250;}}
@@ -354,7 +364,7 @@ extern "C" fn run(){
    }){a.message(&msg);}
   }
 
-  let alpha=reveal.step(hard||!visible,soft,wheel,now);
+  let alpha=if visual_radar!=0&&!blocking&&visible{reveal.tracked(wheel||visual_radar==2)}else{reveal.step(hard||!visible,soft,wheel,now)};
   if now>=next_sample&&!hard&&(!soft||wheel)&&visible {
    next_sample=now+75;
    if now>=next_max{next_max=now+500;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];}
@@ -382,8 +392,16 @@ extern "C" fn run(){
   if drawn{
    armor.step(dt);
    damage.step(&gauges[0],dt,now);audio.step(gauges[0].ratio,now);
-   art.frame(&a,&gauges,&damage,&armor,now,alpha,audio.beat,adrenaline.state.visual(now));
-  }else{audio.reset();damage=Damage::default();}
+   
+  }else{audio.reset();if gauges[0].known{damage.step(&gauges[0],dt,now);}else{damage=Damage::default();}}
+  if gauges[0].known&&valid{
+   art.frame(&a,&gauges,&damage,&armor,now,1.,audio.beat,adrenaline.state.visual(now));
+   if !external&&drawn{art.replay(&a,alpha);}
+  }else{art.1.borrow_mut().clear();}
+  if let Some(r)=&renderer{
+   let flags=render_link::ON|(if blocking||!visible{render_link::HARD}else{0})|(if fallback_hidden{render_link::SOFT}else{0})|(if wheel{render_link::WHEEL}else{0})|(if external{render_link::EXTERNAL}else{0});
+   r.publish(flags,&art.1.borrow());
+  }
   if notice.as_mut().is_some_and(|n|n.draw(&a,now,drawn&&!hard&&!soft&&visible)){notice=None;}
   cal.save(now);
   (a.wait)(0);

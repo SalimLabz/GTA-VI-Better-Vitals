@@ -208,6 +208,7 @@ impl Armor {
 #[derive(Default)]
 pub struct Reveal { pub hidden:bool, clear:Option<u64>, start:Option<u64>, ever:bool }
 impl Reveal {
+    pub fn tracked(&mut self,visible:bool)->f32 {self.hidden=!visible;self.clear=None;self.start=None;self.ever=visible;if visible{1.}else{0.}}
     pub fn step(&mut self,hard:bool,soft:bool,wheel:bool,now:u64)->f32 {
         if hard||(soft&&!wheel) {self.hidden=true;self.clear=None;self.start=None;return 0.;}
         if wheel {self.hidden=false;self.clear=None;self.start=None;self.ever=true;return 1.;}
@@ -431,3 +432,5 @@ pub fn hud_visibility(blocking:bool,generic:bool,inspection:bool,wheel:bool)->(b
  #[test]fn normal_cap_resyncs_after_buff(){let mut g=Gauge::default();g.update(Some(150.),Some(150.),100.,0);g.update(Some(100.),Some(100.),100.,100);g.sync_known_normal(Some(100.),Some(100.),100.);assert_eq!(g.fill,1.);assert_eq!(g.split,1.);g.update(Some(40.),Some(80.),100.,200);g.sync_known_normal(Some(40.),Some(80.),100.);assert_eq!(g.fill,0.5);}
  #[test]fn bonus_and_missing_cap_not_overridden(){let mut g=Gauge::default();g.update(Some(80.),Some(150.),100.,0);let before=g.fill;g.sync_known_normal(Some(80.),Some(150.),100.);assert_eq!(g.fill,before);g.sync_known_normal(Some(80.),None,100.);assert_eq!(g.fill,before);}
 }
+
+#[cfg(test)]mod tracked_tests{use super::*;#[test]fn visual_visibility_has_no_extra_delay(){let mut r=Reveal::default();assert_eq!(r.tracked(false),0.);assert_eq!(r.tracked(true),1.);assert_eq!(r.step(false,false,false,200),1.);}}

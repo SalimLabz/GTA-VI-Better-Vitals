@@ -9,3 +9,5 @@ mod core;
 #[cfg(any(windows,test))] mod dialogue;
 #[cfg(any(windows,test))] mod radar_pixels;
 #[cfg(windows)] mod radar_link;
+
+#[cfg(windows)] mod render_link;

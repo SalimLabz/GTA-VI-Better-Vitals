@@ -1,0 +1,212 @@
+// Better Vitals 2.2.7. Independent, click-through Windows HUD.
+// Only reads pixels of the foreground game and our own named shared mailbox.
+// No injection, no game writes, no hooks, no saved captures, no network.
+using System;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Diagnostics;
+using System.Windows.Forms;
+using System.Collections.Generic;
+
+internal static class RadarRenderer {
+ const int Magic=0x42563237, Words=8+64*6, On=1, Hard=2, Soft=4, Wheel=8, External=16;
+ const int RW=370,RH=195,TW=280,TH=160,Top=1015;
+ static readonly string[] Names={"base","critical_fill","critical_icon","loss","notch","critical_join","loss_full","loss_join","boost_flash","boost_flash_join",
+ "health_icon","health_fill","health_join","health_bonus","health_bonus_join","health_loss_icon","health_gain_icon",
+ "stamina_icon","stamina_fill","stamina_join","stamina_bonus","stamina_bonus_join","stamina_loss_icon","stamina_gain_icon",
+ "focus_icon","focus_fill","focus_join","focus_bonus","focus_bonus_join","focus_loss_icon","focus_gain_icon","armor_track","armor_fill",
+ "gold_health_icon","gold_health_fill","gold_health_join","gold_health_bonus","gold_health_bonus_join","gold_health_gain_icon",
+ "gold_stamina_icon","gold_stamina_fill","gold_stamina_join","gold_stamina_bonus","gold_stamina_bonus_join","gold_stamina_gain_icon",
+ "gold_focus_icon","gold_focus_fill","gold_focus_join","gold_focus_bonus","gold_focus_bonus_join","gold_focus_gain_icon",
+ "armor_left","armor_body","armor_right","health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right"};
+ [StructLayout(LayoutKind.Sequential)] struct RECT {public int l,t,r,b;}
+ [StructLayout(LayoutKind.Sequential)] struct PT {public int x,y; public PT(int a,int b){x=a;y=b;}}
+ [StructLayout(LayoutKind.Sequential)] struct BLEND {public byte op,flags,alpha,format;}
+ [StructLayout(LayoutKind.Sequential)] struct BI {public uint size;public int w,h; public ushort planes,bits;public uint compression,image; public int x,y;public uint used,important;}
+ [DllImport("kernel32.dll")] static extern uint GetTickCount();
+ [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+ [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
+ [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h,ref PT p);
+ [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+ [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+ [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h,IntPtr dc);
+ [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int cmd);
+ [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int ht,uint flags);
+ [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h,IntPtr dst,ref PT pos,ref PT size,IntPtr src,ref PT at,uint key,ref BLEND blend,uint flags);
+ [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+ [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc,ref BI b,uint usage,out IntPtr bits,IntPtr section,uint offset);
+ [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr o);
+ [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+ [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+ [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr dest,int x,int y,int w,int h,IntPtr src,int sx,int sy,int sw,int sh,uint rop);
+ [DllImport("gdi32.dll")] static extern bool GdiFlush();
+
+ sealed class Layer:Form {
+  public Layer(){FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;TopMost=true;}
+  protected override bool ShowWithoutActivation {get{return true;}}
+  protected override CreateParams CreateParams {get{CreateParams p=base.CreateParams;p.ExStyle|=0x00080000|0x00000020|0x00000080|0x08000000;p.Style=unchecked((int)0x80000000);return p;}}
+  protected override void WndProc(ref Message m){if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}base.WndProc(ref m);}
+ }
+ sealed class Surface:IDisposable {
+  public IntPtr DC,Bmp,Bits,Old;public Bitmap Image;public int W,H;
+  public Surface(IntPtr screen,int w,int h){
+   W=w;H=h;DC=CreateCompatibleDC(screen);BI b=new BI{size=40,w=w,h=-h,planes=1,bits=32};
+   Bmp=CreateDIBSection(screen,ref b,0,out Bits,IntPtr.Zero,0);
+   if(DC==IntPtr.Zero||Bmp==IntPtr.Zero||Bits==IntPtr.Zero){Dispose();throw new InvalidOperationException("DIB unavailable");}
+   Old=SelectObject(DC,Bmp);if(Old==IntPtr.Zero||Old==new IntPtr(-1)){Dispose();throw new InvalidOperationException("DIB selection failed");}
+   try{Image=new Bitmap(w,h,w*4,PixelFormat.Format32bppPArgb,Bits);}catch{Dispose();throw;}
+  }
+  public void Dispose(){if(Image!=null){Image.Dispose();Image=null;}if(Old!=IntPtr.Zero&&Old!=new IntPtr(-1)){SelectObject(DC,Old);Old=IntPtr.Zero;}if(Bmp!=IntPtr.Zero){DeleteObject(Bmp);Bmp=IntPtr.Zero;}if(DC!=IntPtr.Zero){DeleteDC(DC);DC=IntPtr.Zero;}}
+ }
+ struct Draw {public int id;public float x,y,w,h,a;}
+ sealed class Frame {public uint stamp;public int flags,count,seq;public Draw[] items=new Draw[64];}
+ sealed unsafe class Mail:IDisposable {
+  MemoryMappedFile file;MemoryMappedViewAccessor view;int* p; byte* raw;
+  public Mail(string name){file=MemoryMappedFile.OpenExisting(name,MemoryMappedFileRights.ReadWrite);view=file.CreateViewAccessor(0,Words*4,MemoryMappedFileAccess.ReadWrite);raw=null;view.SafeMemoryMappedViewHandle.AcquirePointer(ref raw);p=(int*)(raw+view.PointerOffset);if(Read(0)!=Magic){Dispose();throw new InvalidDataException("Mailbox version");}}
+  int Read(int i){return Volatile.Read(ref p[i]);}
+  public bool Stop{get{return Read(7)!=0;}}
+  public void Status(bool ready,int radar){Volatile.Write(ref p[6],(ready?1:0)|(radar<<8));Volatile.Write(ref p[5],unchecked((int)GetTickCount()));}
+  static float Float(int n){return *(float*)&n;}
+  public bool Get(Frame f){
+   int seq=Read(1);if(seq==0||(seq&1)!=0)return false;Thread.MemoryBarrier();
+   uint stamp=unchecked((uint)Read(2));int flags=Read(3),count=Read(4);if(count<0||count>64)return false;
+   for(int i=0;i<count;i++){int j=8+i*6;f.items[i]=new Draw{id=Read(j),x=Float(Read(j+1)),y=Float(Read(j+2)),w=Float(Read(j+3)),h=Float(Read(j+4)),a=Float(Read(j+5))};}
+   Thread.MemoryBarrier();if(Read(1)!=seq)return false;
+   f.stamp=stamp;f.flags=flags;f.count=count;f.seq=seq;return true;
+  }
+  public void Dispose(){if(view!=null){if(raw!=null){view.SafeMemoryMappedViewHandle.ReleasePointer();raw=null;}view.Dispose();view=null;}if(file!=null){file.Dispose();file=null;}}
+ }
+ sealed class Stable {
+  int last,count,unknown;public int State;bool seen;
+  public int Push(int raw){if(raw==0){if(++unknown>=3){State=0;last=0;count=0;}return State;}unknown=0;
+   if(raw==last)count++;else{last=raw;count=1;}
+   if(count>=2){if(raw==2)seen=true;State=seen?raw:0;}return State;
+  }
+ }
+ static int Diff(byte[] p,int i,int j){return (Math.Abs(p[i]-p[j])+Math.Abs(p[i+1]-p[j+1])+Math.Abs(p[i+2]-p[j+2]))/3;}
+ static readonly int[] Hist=new int[256];
+ static int Edge(byte[] p,bool vertical,int i,int l,int r,out float frac){
+  int[] hist=Hist;Array.Clear(hist,0,hist.Length);int strong=0;
+  for(int j=l;j<r;j++){int a=vertical?(j*RW+i-2)*4:((i-2)*RW+j)*4;int b=vertical?(j*RW+i+2)*4:((i+2)*RW+j)*4;int d=Diff(p,a,b);hist[d]++;if(d>=6)strong++;}
+  frac=(float)strong/(r-l);int n=0;for(int z=0;z<256;z++){n+=hist[z];if(n>=(r-l+1)/2)return z;}return 0;
+ }
+ static bool Line(byte[] p,bool v,int y,int l,int r){
+  int best=0;float frac=0;for(int i=y-4;i<=y+4;i++){float f;int e=Edge(p,v,i,l,r,out f);if(e>best){best=e;frac=f;}}
+  int[] bg=new int[12];int j=0;for(int i=y-12;i<=y+12;i++){if(Math.Abs(i-y)>=7){float f;bg[j++]=Edge(p,v,i,l,r,out f);}}Array.Sort(bg);
+  return best>=12&&frac>=.65&&(best+1)/((bg[5]+bg[6])*.5+1)>=2;
+ }
+ static int Spread(byte[] p,int w,int h){int min=255,max=0;for(int y=0;y<h;y+=7)for(int x=0;x<w;x+=7)for(int k=0;k<3;k++){int c=p[(y*w+x)*4+k];min=Math.Min(min,c);max=Math.Max(max,c);}return max-min;}
+ static int Detect(byte[] p,byte[] top){if(Spread(p,RW,RH)<8)return Spread(top,TW,TH)>=12?1:0;
+  bool t=Line(p,false,20,50,315),l=Line(p,true,33,40,170),r=Line(p,true,333,40,170);int n=(t?1:0)+(l?1:0)+(r?1:0);
+  return n==3?2:(!t&&!r||n<=1)?1:0;
+ }
+ static bool White(byte[] p,int x,int y){int i=((y-20)*TW+x-820)*4;int b=p[i],g=p[i+1],r=p[i+2];return Math.Min(Math.Min(b,g),r)>=185&&Math.Max(Math.Max(b,g),r)-Math.Min(Math.Min(b,g),r)<35;}
+ static double WhiteFrac(byte[] p,int l,int t,int r,int b){int n=0;for(int y=t;y<b;y++)for(int x=l;x<r;x++)if(White(p,x,y))n++;return (double)n/((r-l)*(b-t));}
+ // Keyboard wheel's paired bright header shapes; only positive evidence, native flag is still primary.
+ static bool WheelCue(byte[] p){
+  bool key=WhiteFrac(p,949,58,973,83)>.52&&WhiteFrac(p,937,48,985,54)<.20&&WhiteFrac(p,937,86,985,93)<.20;
+  bool tab=WhiteFrac(p,866,98,954,104)>.78&&WhiteFrac(p,866,122,954,128)>.78||
+           WhiteFrac(p,960,98,1048,104)>.78&&WhiteFrac(p,960,122,1048,128)>.78;
+  return key&&tab;
+ }
+ static bool ShouldDraw(int flags,int state,bool wheelCue){if((flags&(On|External))!=(On|External)||(flags&Hard)!=0)return false;
+  if((flags&Wheel)!=0||wheelCue)return true;
+  if(state==2)return true;if(state==1)return false;return (flags&Soft)==0;
+ }
+ static Bitmap[] Load(string dir){var a=new Bitmap[Names.Length];try{for(int i=0;i<a.Length;i++){using(var stream=new MemoryStream(File.ReadAllBytes(Path.Combine(dir,Names[i]+".png"))))using(var b=new Bitmap(stream)){a[i]=new Bitmap(b);}}return a;}catch{foreach(var b in a)if(b!=null)b.Dispose();throw;}}
+ static bool Finite(float v){return !float.IsNaN(v)&&!float.IsInfinity(v);}
+ static void Paint(Bitmap target,Bitmap[] art,Frame f,float sx,float sy){
+  using(Graphics g=Graphics.FromImage(target))using(ImageAttributes attr=new ImageAttributes()){
+   g.Clear(Color.Transparent);g.CompositingMode=CompositingMode.SourceOver;g.InterpolationMode=InterpolationMode.HighQualityBilinear;g.PixelOffsetMode=PixelOffsetMode.Half;
+   for(int i=0;i<f.count;i++){Draw d=f.items[i];if(d.id<0||d.id>=art.Length||!Finite(d.x)||!Finite(d.y)||!Finite(d.w)||!Finite(d.h)||!Finite(d.a)||d.w<=0||d.h<=0||d.a<=0||d.x<0||d.x+d.w>RW+1||d.y<Top||d.y+d.h>1081)continue;
+    float x=d.x*sx,y=(d.y-Top)*sy,w=d.w*sx,h=d.h*sy;var image=art[d.id];var mat=new ColorMatrix();mat.Matrix33=Math.Min(1,d.a);attr.SetColorMatrix(mat);
+    g.DrawImage(image,new PointF[]{new PointF(x,y),new PointF(x+w,y),new PointF(x,y+h)},new RectangleF(0,0,image.Width,image.Height),GraphicsUnit.Pixel,attr);
+   }
+  }
+ }
+ static bool Capture(IntPtr screen,Surface s,PT p,int w,int h,int x,int y,int rw,int rh){
+  return StretchBlt(s.DC,0,0,s.W,s.H,screen,p.x+(x*w+960)/1920,p.y+(y*h+540)/1080,(rw*w+960)/1920,(rh*h+540)/1080,0x00CC0020)&&GdiFlush();
+ }
+ static int SelfTest(string dir){
+  int f=On|External;if(!ShouldDraw(f,2,false)||ShouldDraw(f,1,false)||!ShouldDraw(f|Wheel,1,false)||ShouldDraw(f|Hard|Wheel,2,true)||!ShouldDraw(f,1,true))return 2;
+  var s=new Stable();if(s.Push(1)!=0||s.Push(2)!=0||s.Push(2)!=2||s.Push(1)!=2||s.Push(1)!=1||s.Push(2)!=1||s.Push(2)!=2)return 3;
+  var p=new byte[RW*RH*4];var top=new byte[TW*TH*4];if(Detect(p,top)!=0)return 4;
+  for(int y=20;y<188;y++)for(int x=33;x<334;x++)for(int k=0;k<3;k++)p[(y*RW+x)*4+k]=70;
+  if(Detect(p,top)!=2)return 5;Array.Clear(p,0,p.Length);top[2]=80;if(Detect(p,top)!=1)return 6;
+  using(Bitmap sample=new Bitmap(4,4)){using(var g=Graphics.FromImage(sample))g.Clear(Color.Red);using(var dest=new Bitmap(370,65,PixelFormat.Format32bppPArgb)){
+   var frame=new Frame{count=1};frame.items[0]=new Draw{id=0,x=34,y=1054,w=40,h=20,a=.5f};Paint(dest,new[]{sample},frame,1,1);var c=dest.GetPixel(45,45);if(c.R<220||c.A<115||c.A>140)return 7;}}
+  using(Surface dib=new Surface(IntPtr.Zero,370,65))using(Bitmap tile=new Bitmap(4,4)){
+   using(var g=Graphics.FromImage(tile))g.Clear(Color.Red);var frame=new Frame{count=1};frame.items[0]=new Draw{id=0,x=34,y=1054,w=40,h=20,a=.5f};
+   Paint(dib.Image,new[]{tile},frame,1,1);int idx=(45*370+45)*4;int red=Marshal.ReadByte(dib.Bits,idx+2),alpha=Marshal.ReadByte(dib.Bits,idx+3);
+   if(red<115||red>140||alpha<115||alpha>140)return 8;
+  }
+  string name="Local\\BV227SelfTest-"+Guid.NewGuid().ToString("N");
+  using(var map=MemoryMappedFile.CreateNew(name,Words*4))using(var v=map.CreateViewAccessor()){
+   v.Write(0,Magic);v.Write(4,1);v.Write(8,123);v.Write(12,On|External);v.Write(16,1);
+   v.Write(32,0);v.Write(36,34f);v.Write(40,1054f);v.Write(44,40f);v.Write(48,20f);v.Write(52,.5f);
+   using(Mail mail=new Mail(name)){var frame=new Frame();if(mail.Get(frame))return 9;v.Write(4,2);if(!mail.Get(frame)||frame.stamp!=123||frame.count!=1||frame.items[0].x!=34||frame.items[0].a!=.5f)return 10;
+    mail.Status(true,2);if(v.ReadInt32(24)!=513||v.ReadInt32(20)==0)return 11;v.Write(28,1);if(!mail.Stop)return 12;}
+  }
+  if(!String.IsNullOrEmpty(dir)){var art=Load(dir);foreach(var b in art)b.Dispose();}
+  return 0;
+ }
+ [STAThread] static int Main(string[] args){
+  try{if(args.Length>0&&args[0]=="--selftest")return SelfTest(args.Length>1?args[1]:null);
+   if(args.Length!=4)return 1;int pid=int.Parse(args[0]);bool external=args[3]=="1";SetProcessDPIAware();
+   using(Process parent=Process.GetProcessById(pid))using(Mail mail=new Mail(args[1])){IntPtr screen=GetDC(IntPtr.Zero);if(screen==IntPtr.Zero)return 1;
+    Layer layer=null;Surface output=null;Bitmap[] art=null;bool ready=false,shown=false;
+    try{using(Surface radar=new Surface(screen,RW,RH))using(Surface top=new Surface(screen,TW,TH)){
+     if(external){try{art=Load(args[2]);layer=new Layer();var handle=layer.Handle;ready=handle!=IntPtr.Zero;}catch{if(layer!=null)layer.Dispose();layer=null;ready=false;}}
+     var pixels=new byte[RW*RH*4];var header=new byte[TW*TH*4];var stable=new Stable();Frame current=new Frame(),scratch=new Frame();int lastSeq=-1,lastX=0,lastY=0,lastW=0,lastH=0,slow=0;bool wheelCue=false,wasWheel=false;uint wheelUntil=0;int wheelSeen=0;
+     while(!parent.HasExited&&!mail.Stop){
+      var timer=Stopwatch.StartNew();Application.DoEvents();
+      IntPtr h=GetForegroundWindow();uint owner=0;RECT r;PT pos=new PT(0,0);GetWindowThreadProcessId(h,out owner);
+      bool game=h!=IntPtr.Zero&&owner==(uint)pid&&!IsIconic(h)&&GetClientRect(h,out r)&&ClientToScreen(h,ref pos);
+      // definite assignment for C# compiler, recapture the rect only for the valid foreground window
+      r=new RECT();if(game)game=GetClientRect(h,out r);int w=r.r-r.l,ht=r.b-r.t;
+      bool geometry=game&&w>=960&&ht>=540&&w<=7680&&ht<=4320&&Math.Abs(w*9-ht*16)<32;
+      int raw=0;bool cue=false;
+      if(geometry&&Capture(screen,radar,pos,w,ht,0,865,370,195)&&Capture(screen,top,pos,w,ht,820,20,280,160)){
+       Marshal.Copy(radar.Bits,pixels,0,pixels.Length);Marshal.Copy(top.Bits,header,0,header.Length);
+       raw=Detect(pixels,header);cue=raw!=2&&WheelCue(header);
+      }
+      if(timer.ElapsedMilliseconds>100){raw=0;cue=false;slow++;}else slow=0;
+      int state=stable.Push(raw);wheelSeen=cue?Math.Min(2,wheelSeen+1):0;wheelCue=wheelSeen>=1;
+      if(mail.Get(scratch)){Frame swap=current;current=scratch;scratch=swap;}
+      uint wall=GetTickCount();uint age=unchecked(wall-current.stamp);
+      bool inWheel=(current.flags&Wheel)!=0||wheelCue;
+      if(wasWheel&&!inWheel)wheelUntil=unchecked(wall+180);
+      if(state==2)wheelUntil=0;wasWheel=inWheel;
+      bool wheelGrace=wheelUntil!=0&&unchecked((int)(wheelUntil-wall))>0;
+      // A stale game snapshot can keep the wheel's last values, but never a ghost over another window.
+      bool active=ready&&geometry&&current.stamp!=0&&(age<15000||wheelCue)&&current.count>0&&ShouldDraw(current.flags,state,wheelCue||wheelGrace);
+      if(active){
+       try{int ow=Math.Max(1,(370*w+960)/1920),oh=Math.Max(1,(65*ht+540)/1080);int x=pos.x,y=pos.y+(Top*ht+540)/1080;
+        bool resize=output==null||output.W!=ow||output.H!=oh;
+        if(resize){if(output!=null)output.Dispose();output=new Surface(screen,ow,oh);}
+        if(!shown||resize||lastSeq!=current.seq||lastX!=x||lastY!=y||lastW!=ow||lastH!=oh){
+         Paint(output.Image,art,current,w/1920f,ht/1080f);PT dst=new PT(x,y),size=new PT(ow,oh),src=new PT(0,0);BLEND blend=new BLEND{alpha=255,format=1};
+         if(!UpdateLayeredWindow(layer.Handle,screen,ref dst,ref size,output.DC,ref src,0,ref blend,2))throw new InvalidOperationException("Layer update failed");
+         if(!shown){SetWindowPos(layer.Handle,new IntPtr(-1),x,y,ow,oh,0x0010|0x0040);ShowWindow(layer.Handle,4);shown=true;}
+         lastSeq=current.seq;lastX=x;lastY=y;lastW=ow;lastH=oh;
+        }
+       }catch{ready=false;}
+      }
+      if((!active||!ready)&&shown){ShowWindow(layer.Handle,0);shown=false;}
+      // Report current detector state only, never queued historical transitions.
+      mail.Status(ready&&geometry,state);
+      if(slow>=3)break;
+      int delay=Math.Max(10,55-(int)timer.ElapsedMilliseconds);Thread.Sleep(delay);
+     }
+    }}finally{mail.Status(false,0);if(layer!=null){ShowWindow(layer.Handle,0);layer.Dispose();}if(output!=null)output.Dispose();if(art!=null)foreach(var b in art)b.Dispose();ReleaseDC(IntPtr.Zero,screen);}
+   }return 0;
+  }catch{return 1;}
+ }
+}
