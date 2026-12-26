@@ -3,3 +3,5 @@ mod core;
 #[cfg(windows)] mod ui;
 
 
+
+#[cfg(windows)] mod updater;

@@ -14,7 +14,7 @@ fn flag<const N:usize>(a:usize)->Option<bool>{val::<N>(a).map(|b|b.iter().any(|x
 const HASH:[u32;5]=[0x01C46AD2,0x4CE02008,0x2C790E9C,0x3D88F3F5,0x944FA9D9];
 #[derive(Default)]
 pub struct Ui {base:usize,p:[usize;5],vt:[usize;5],seen:[bool;5],known_table:bool, next:u64,refresh:u64,
-    scan:Option<(usize,usize,usize,[usize;5])>, shop:Latch, pub hard:bool,pub soft:bool,pub wheel:bool,last_ok:u64, slow:u8}
+    scan:Option<(usize,usize,usize,[usize;5])>, shop:Latch, pub hard:bool,pub soft:bool,pub wheel:bool,pub observed:[Option<bool>;5],last_ok:u64, slow:u8}
 impl Ui {
     pub fn new(base:usize,build:u32)->Self {
         if ptr(base)&&build==1794606036&&val::<12>(base+0x022DAF20)==Some([0x48,0x83,0xEC,0x28,0x48,0x83,0xB9,0xC0,1,0,0,0]) {Self{base,..Self::default()}} else {Self::default()}
@@ -42,7 +42,7 @@ impl Ui {
         // One bounded chunk per sample. No partial table is ever published.
         if self.scan.is_none()&&now>=self.refresh {
             self.refresh=now+1500;
-            if let Some((p,n))=self.header(){self.scan=Some((p,n,0,[0;5]));}
+            if let Some((p,n))=self.header(){self.scan=Some((p,n,0,[0;5]));}else{self.known_table=false;self.p=[0;5];self.vt=[0;5];}
         }
         if let Some((p,n,mut pos,mut found))=self.scan.take(){
             let size=(n-pos).min(256);let mut data=[0u8;4096];
@@ -51,9 +51,10 @@ impl Ui {
                 pos+=size;
                 if pos==n {if self.header()==Some((p,n)){if self.p!=found {self.vt=[0;5];}self.p=found;self.known_table=true;}}
                 else {self.scan=Some((p,n,pos,found));}
-            }
+            }else{self.known_table=false;self.p=[0;5];self.vt=[0;5];}
         }
         let mut v=[None;5];for i in 0..5 {v[i]=self.component(i);if v[i]==Some(true){self.seen[i]=true;}}
+        self.observed=v;
         let b=self.base;
         let a=flag::<2>(b+0x0ABBE2E0);let f=flag::<1>(b+0x09848C01);let s=flag::<1>(b+0x07446278);
         let x=flag::<4>(b+0x07453ED0);let m=pointer(b+0x09E24DF8).and_then(|p|flag::<4>(p+0x14));

@@ -359,3 +359,24 @@ pub fn component_visible(vis:u32,mask:u16,state:u8)->bool {
     #[test] fn menu_wheel_priority_and_fade(){let mut r=Reveal::default();assert_eq!(r.step(true,true,true,0),0.);assert_eq!(r.step(false,true,true,100),0.);assert_eq!(r.step(false,true,true,349),0.);assert_eq!(r.step(false,true,true,350),0.);assert!(r.step(false,true,true,430)>0.);assert_eq!(r.step(false,true,true,510),1.);assert_eq!(r.step(true,false,true,520),0.);}
     #[test] fn transient_menu_gap(){let mut l=Latch::default();l.step(Some(true),0,650,5000);l.step(Some(false),100,650,5000);l.step(Some(false),600,650,5000);assert!(l.active);l.step(Some(true),650,650,5000);l.step(Some(false),700,650,5000);l.step(Some(false),1350,650,5000);assert!(!l.active);}
 }
+
+// Maxima may decrease after expiry; upward changes need a minute of continuous
+// normal evidence. Focus has no verified max getter: never learn from a partial refill.
+#[derive(Clone,Copy,Debug,Default)]
+pub struct LearnMax { candidate:f32,since:u64,last:u64 }
+impl LearnMax {
+ pub fn observe(&mut self,base:&mut f32,value:Option<f32>,blocked:bool,now:u64,focus:bool)->bool {
+  let Some(v)=value.filter(|v|v.is_finite()&&*v>0.&&*v<10000.) else {*self=Self::default();return false};
+  if blocked {*self=Self::default();return false}
+  if *base<=0.||(!focus&&v<*base-0.01){*base=v;*self=Self::default();return true}
+  if v<=*base+0.01 {*self=Self::default();return false}
+  if (v-self.candidate).abs()>0.01||now.saturating_sub(self.last)>1500 {self.candidate=v;self.since=now;}
+  self.last=now;
+  if now.saturating_sub(self.since)>=60_000 {*base=v;*self=Self::default();true}else{false}
+ }
+}
+#[cfg(test)] mod learn_tests {
+ use super::*;
+ #[test] fn upgrades_and_boosts(){let mut b=100.;let mut l=LearnMax::default();for t in (0..=70000).step_by(500){assert!(!l.observe(&mut b,Some(140.),true,t,false));}assert_eq!(b,100.);for t in (71000..=131000).step_by(500){l.observe(&mut b,Some(120.),false,t,false);}assert_eq!(b,120.);assert!(l.observe(&mut b,Some(110.),false,132000,false));assert_eq!(b,110.);}
+ #[test] fn partial_focus_and_gap(){let mut b=10.;let mut l=LearnMax::default();for t in (0..=90000).step_by(500){l.observe(&mut b,Some(6.),false,t,true);}assert_eq!(b,10.);l.observe(&mut b,Some(15.),false,91000,true);assert!(!l.observe(&mut b,Some(15.),false,160000,true));assert_eq!(b,10.);}
+}

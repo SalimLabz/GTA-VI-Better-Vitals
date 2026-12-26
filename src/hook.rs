@@ -57,7 +57,7 @@ const ASSETS:[&str;60]=["base","critical_fill","critical_icon","loss","notch","c
 struct Art([i32;60]);
 impl Art{
  fn load(a:&Api)->Option<Self>{let mut ids=[0;60];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}(a.preload)(ids.as_ptr(),60);Some(Self(ids))}
- #[inline] fn draw(&self,a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){if w>0.&&alpha>0.005{(a.draw)(self.0[id],x/1920.,y/1080.,w/1920.,h/1080.,alpha);}}
+ #[inline] fn draw(&self,a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=59){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{(a.draw)(self.0[id],x/1920.,y/1080.,w/1920.,h/1080.,alpha);}}
  fn cap(&self,a:&Api,body:usize,cap:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let r=w.min(2.);self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);}
  fn frame(&self,a:&Api,g:&[Gauge;3],d:&Damage,armor:&Armor,now:u64,hud_alpha:f32,beat:Option<u64>,theme:ThemeVisual){
   let (shift,armor_y,armor_h)=armor_layout(armor.opacity);
@@ -169,24 +169,25 @@ impl Context{
   }else{self.dialogue=DialogueGate::default();}
  }
 }
+// Observed maximum changes require continuous, boost-free evidence before promotion.
 #[derive(Clone,Copy,Default)]struct Baseline{model:u64,health:f32,stamina:f32,focus:f32}
-struct Cal{rows:[Baseline;8],dir:PathBuf,dirty:bool,last_save:u64,focus_last:Option<f32>,rising:u8,plateau:u64}
+struct Cal{rows:[Baseline;8],dir:PathBuf,dirty:bool,last_save:u64,learn:[LearnMax;3],last:[f32;3],blocked_until:u64}
 impl Cal{
- fn new(dir:PathBuf)->Self{let mut s=Self{rows:[Baseline::default();8],dir,dirty:false,last_save:0,focus_last:None,rising:0,plateau:0};if let Ok(text)=std::fs::read_to_string(s.dir.join("calibration.txt")){for (i,l) in text.lines().take(8).enumerate(){let v:Vec<_>=l.split_whitespace().collect();if v.len()==4{if let (Ok(model),Ok(h),Ok(st),Ok(f))=(v[0].parse::<u64>(),v[1].parse::<f32>(),v[2].parse::<f32>(),v[3].parse::<f32>()){if model!=0&&[h,st,f].iter().all(|v|v.is_finite()&&*v>=0.&&*v<=10000.){s.rows[i]=Baseline{model,health:h,stamina:st,focus:f};}}}}}s}
- fn reset_focus(&mut self){self.focus_last=None;self.rising=0;self.plateau=0;}
- fn bases(&mut self,model:u64,max:[Option<f32>;2],focus:Option<f32>,now:u64)->[f32;3]{
+ fn new(dir:PathBuf)->Self{let mut s=Self{rows:[Baseline::default();8],dir,dirty:false,last_save:0,learn:[LearnMax::default();3],last:[0.,0.,10.],blocked_until:0};if let Ok(text)=std::fs::read_to_string(s.dir.join("calibration-v22.txt")){for (i,l) in text.lines().take(8).enumerate(){let v:Vec<_>=l.split_whitespace().collect();if v.len()==4{if let (Ok(model),Ok(h),Ok(st),Ok(f))=(v[0].parse::<u64>(),v[1].parse::<f32>(),v[2].parse::<f32>(),v[3].parse::<f32>()){if model!=0&&[h,st,f].iter().all(|v|v.is_finite()&&*v>=0.&&*v<=10000.){s.rows[i]=Baseline{model,health:h,stamina:st,focus:f};}}}}}s}
+ fn reset_focus(&mut self){self.learn=[LearnMax::default();3];self.last=[0.,0.,10.];self.blocked_until=0;}
+ fn bases(&mut self,model:u64,max:[Option<f32>;2],focus:Option<f32>,boost:bool,now:u64)->[f32;3]{
   let i=self.rows.iter().position(|v|v.model==model).or_else(||self.rows.iter().position(|v|v.model==0)).unwrap_or(0);let r=&mut self.rows[i];
   if r.model!=model{*r=Baseline{model,focus:10.,..Baseline::default()};self.dirty=true;}
-  for (base,m) in [(&mut r.health,max[0]),(&mut r.stamina,max[1])]{if let Some(m)=m.filter(|v|*v>0.&&*v<10000.){if *base==0.||m<*base-0.01{*base=m;self.dirty=true;}}}
-  if r.focus<=0.{r.focus=10.;}
-  if let Some(v)=focus{if let Some(last)=self.focus_last{let d=v-last;if d>0.001&&d<=r.focus*0.15&&v<=r.focus+0.001{self.rising=self.rising.saturating_add(1);self.plateau=now;}else if d.abs()>0.001||v>r.focus+0.001{self.rising=0;}}self.focus_last=Some(v);
-   if self.rising>=3&&now-self.plateau>=5000&&v>0.&&v<r.focus-0.01{r.focus=v;self.rising=0;self.dirty=true;}
+  if boost{self.blocked_until=now+15_000;}
+  let blocked=boost||now<self.blocked_until;
+  for (j,(base,m)) in [(&mut r.health,max[0]),(&mut r.stamina,max[1]),(&mut r.focus,focus)].into_iter().enumerate(){
+   if j==2&&*base<=0.{*base=10.;}
+   if self.learn[j].observe(base,m,blocked,now,j==2){self.dirty=true;}
   }
-  [r.health,r.stamina,r.focus]
+  self.last=[r.health,r.stamina,r.focus];self.last
  }
- fn save(&mut self,now:u64){if self.dirty&&now-self.last_save>=5000{self.last_save=now;let t=self.rows.iter().filter(|v|v.model!=0).map(|r|format!("{} {} {} {}\n",r.model,r.health,r.stamina,r.focus)).collect::<String>();if std::fs::write(self.dir.join("calibration.txt"),t).is_ok(){self.dirty=false;}}}
+ fn save(&mut self,now:u64){if self.dirty&&now-self.last_save>=5000{self.last_save=now;let t=self.rows.iter().filter(|v|v.model!=0).map(|r|format!("{} {} {} {}\n",r.model,r.health,r.stamina,r.focus)).collect::<String>();if std::fs::write(self.dir.join("calibration-v22.txt"),t).is_ok(){self.dirty=false;}}}
 }
-
 #[derive(Default)]
 struct ArmorProbe {
     next_total:u64, next_zone:u64, refresh:u64, slot:usize, scanning:bool,
@@ -247,50 +248,79 @@ impl AdrenalineProbe {
     }
 }
 
+// A one-time texture generated locally by a completed update. Reuse the
+// existing, verified texture ABI; no game notification native is guessed.
+struct UpdateNotice {texture:i32, start:Option<u64>, receipt:PathBuf}
+impl UpdateNotice {
+ fn load(a:&Api,dir:&std::path::Path)->Option<Self>{
+  let receipt=dir.join("update-notice.txt");
+  let text=std::fs::read_to_string(&receipt).ok()?;
+  let mut v=text.split_whitespace();let old=v.next()?;let new=v.next()?;
+  if old==new||new!=env!("CARGO_PKG_VERSION")||v.next().is_some()||!dir.join("update-notice.png").is_file(){return None}
+  let path=CString::new("BetterVitals/update-notice.png").ok()?;
+  let texture=(a.texture)(path.as_ptr());if texture<0{return None}
+  (a.preload)(&texture,1);Some(Self{texture,start:None,receipt})
+ }
+ fn draw(&mut self,a:&Api,now:u64,visible:bool)->bool{
+  if !visible{if self.start.is_some_and(|t|now.saturating_sub(t)>=6500){let _=std::fs::remove_file(&self.receipt);return true}return false}
+  let start=*self.start.get_or_insert(now);
+  let dt=now.saturating_sub(start);
+  if dt>=6500{let _=std::fs::remove_file(&self.receipt);return true}
+  let alpha=(dt as f32/250.).min(1.).min((6500-dt)as f32/350.);
+  (a.draw)(self.texture,1480./1920.,65./1080.,370./1920.,82./1080.,alpha);
+  false
+ }
+}
 extern "C" fn run(){
  let Some(a)=(unsafe{Api::load()})else{return};
  if (a.version)()<0x001200||(a.build)()!=1794606036||REQUIRED.iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: unsupported hook or game build; not started.");return}
  let Some(dir)=directory()else{return};let Some(art)=Art::load(&a)else{return};
+ crate::updater::start(&dir);
+ let mut notice=UpdateNotice::load(&a,&dir);
  let enabled=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="heartbeat=0")).unwrap_or(true);
- let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir);let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();
+ let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();
  let optional=[FADED,GAME_CAM,CINEMA,TIMER,ITEM,TASK,TALK,ANY_TALK,PHONE_TASK].map(|id|(a.exists)(id)!=0);
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.0.0 Stable loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.0 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
  let mut armor_probe=ArmorProbe::default();
  a.message(&format!("Better Vitals Armor: native availability total_and_max={}",armor_supported));
  a.message(&format!("Better Vitals Adrenaline: native availability {:?}",adrenaline_supported));
+ let diag=std::fs::read_to_string(dir.join("settings.ini")).map(|s|s.lines().any(|l|l.trim()=="radar_diagnostic=1")).unwrap_or(false);let mut previous_ui=None;
  let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;
  loop{
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
   let keys=KEYS.swap(0,O::Relaxed);
-  if keys&1!=0{active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
+  if keys&1!=0{cal.reset_focus();max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
   if !active{(a.wait)(30);continue;}
   ui.tick(now);
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
-   if new!=p||!good{p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();audio.reset();}
+   if new!=p||!good{p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();audio.reset();reveal=Reveal::default();max=[None;2];next_max=0;next_sample=0;}
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
    cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
   }
   let hard=!valid||MENU.load(O::Relaxed)!=0||now<prehide||ui.hard||cx.black||cx.inspect.active||cx.dialogue.hidden()||cx.cinema;
   let soft=ui.soft||cx.cam.active||cx.paused;
   let wheel=ui.wheel;
+  if diag {let current=(ui.observed,hard,soft,wheel);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} hard={} soft={} wheel={}",current.0,hard,soft,wheel));previous_ui=Some(current);}}
   let visible=(a.view)()!=0;
   let alpha=reveal.step(hard||!visible,soft,wheel,now);
   if now>=next_sample&&!hard&&(!soft||wheel)&&visible {
    next_sample=now+75;
    if now>=next_max{next_max=now+500;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];}
    let focus=if a.boolean(ABILITY,&[p[0],p[1],0])==Some(true){a.f(FOCUS,&[p[0],p[1],0])}else{None};
-   let bases=cal.bases(model,max,focus,now);
+   if now.saturating_sub(stable_at)>=5000 {adrenaline.sample(&a,p,now,max,focus,cal.last[2],adrenaline_supported);}
+   let old_bases=cal.last;
+   let bases=cal.bases(model,max,focus,adrenaline.state.gold,now);
+   if old_bases[0]!=bases[0]{damage=Damage::default();}
    for (i,v) in [a.i(HEALTH,&p),a.f(STAMINA,&p),focus].into_iter().enumerate(){gauges[i].update(v,if i<2{max[i]}else{None},bases[i],now);}
-   if now.saturating_sub(stable_at)>=5000 {adrenaline.sample(&a,p,now,max,focus,bases[2],adrenaline_supported);}
   }
   // Do not probe during startup/menus, or while the regular health gauge is unknown.
   if armor_supported && alpha>=0.99 && gauges[0].known && !hard && (!soft||wheel) && visible && now.saturating_sub(stable_at)>=5000 {
@@ -302,6 +332,7 @@ extern "C" fn run(){
    damage.step(&gauges[0],dt,now);audio.step(gauges[0].ratio,now);
    art.frame(&a,&gauges,&damage,&armor,now,alpha,audio.beat,adrenaline.state.visual(now));
   }else{audio.reset();damage=Damage::default();}
+  if notice.as_mut().is_some_and(|n|n.draw(&a,now,drawn&&!hard&&!soft&&visible)){notice=None;}
   cal.save(now);
   (a.wait)(0);
  }
