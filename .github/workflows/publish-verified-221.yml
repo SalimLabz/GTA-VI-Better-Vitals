@@ -1,0 +1,77 @@
+name: Publish verified Better Vitals 2.2.1
+on:
+  push:
+    branches: [publish-bettervitals-221]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-bettervitals-221
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'SalimLabz/GTA-VI-Better-Vitals'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: SalimLabz/GTA-VI-Better-Vitals
+      TAG: v2.2.1
+      BUILD_COMMIT: 4758eff825588800eaa121e12059e50dc9a784d8
+      EXPECTED_SHA: 6c41e1219ed9c6a672474b711cd06a485e129c75a9f7f721c7538a8b5795af69
+      ZIP: GTA-VI-Better-Vitals-2.2.1-Windows.zip
+    steps:
+      - name: Fetch and verify the previously tested package
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download 51954100737 --repo "$GH_REPO" --name GTA-VI-Better-Vitals-2.2.1-Windows --dir delivery
+          cd delivery
+          printf '%s  %s\n' "$EXPECTED_SHA" "$ZIP" | sha256sum -c -
+          sha256sum -c "$ZIP.sha256"
+          python - <<'PY'
+          import hashlib,json,zipfile,os
+          with zipfile.ZipFile(os.environ['ZIP']) as z:
+              assert z.testzip() is None
+              names={n.replace(chr(92),'/'):n for n in z.namelist()}
+              m=json.loads(z.read(names['release.json']).decode('utf-8-sig'))
+              assert m['version']=='2.2.1'
+              for n,digest in m['files'].items():
+                  assert hashlib.sha256(z.read(names['payload/'+n])).hexdigest()==digest,n
+              print('Verified',len(m['files']),'payload files')
+          PY
+      - name: Publish exact release without overwriting existing releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite"
+            exit 1
+          fi
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > stable-tags.txt
+          python - <<'PY'
+          import re
+          for tag in open('stable-tags.txt'):
+              m=re.fullmatch(r'v?(\d+)\.(\d+)(?:\.(\d+))?\s*',tag)
+              if m and tuple(int(x or 0) for x in m.groups()) >= (2,2,1):
+                  raise SystemExit('Existing equal/newer stable version: '+tag.strip())
+          PY
+          gh release create "$TAG" "delivery/$ZIP" "delivery/$ZIP.sha256" --repo "$GH_REPO" --target "$BUILD_COMMIT" --draft --title "Better Vitals 2.2.1" --notes "Hotfix: focus calibration, NPC inspection, dialogue visibility and weapon wheel priority. Preserves visual design and automatic updater. Windows build and 25 automated tests passed; in-game behavior is still awaiting validation. The updater installs after game exit."
+          mkdir verify
+          gh release download "$TAG" --repo "$GH_REPO" --pattern "$ZIP" --pattern "$ZIP.sha256" --dir verify
+          cd verify
+          printf '%s  %s\n' "$EXPECTED_SHA" "$ZIP" | sha256sum -c -
+          sha256sum -c "$ZIP.sha256"
+          cd ..
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --latest
+          gh api "repos/$GH_REPO/releases/latest" > latest.json
+          python - <<'PY'
+          import json,os
+          r=json.load(open('latest.json'))
+          assert r['tag_name']==os.environ['TAG'] and not r['draft'] and not r['prerelease']
+          assets={a['name']:a for a in r['assets']}
+          for n in (os.environ['ZIP'], os.environ['ZIP']+'.sha256'):
+              a=assets[n]
+              assert a['browser_download_url']=='https://github.com/'+os.environ['GH_REPO']+'/releases/download/'+os.environ['TAG']+'/'+n
+          print('VERIFIED LATEST PUBLIC RELEASE',r['html_url'])
+          PY
