@@ -76,9 +76,7 @@ internal sealed class Setup : Window {
             var p=new StackPanel();progressText=T("",13,"#E2DCEA",true);Add(p,progressText);var track=new Grid{Height=8,Background=B("#343C50")};progressFill=new Border{Background=G("#E7A6BF","#8EDBC3"),HorizontalAlignment=HorizontalAlignment.Left,CornerRadius=new CornerRadius(4),Width=0};track.Children.Add(progressFill);track.SizeChanged+=(s,e)=>UpdateProgress(pct);Add(p,track,13);tasks=new StackPanel();Add(p,tasks,14);Add(main,Card(p,"#1D2332","#3C4355"),23);errorText=T(failure,12,"#FFB5B9");Add(main,errorText,12);UpdateProgress(pct);
         }else{
             Add(main,T("✓",48,"#8CE4C6",true));Heading("BETTER VITALS  /  2.1.0",L("You're all set.","Tout est prêt."),L("Better Vitals is installed and ready to play.","Better Vitals est installé et prêt à jouer."));
-            Add(main,Card(T(L("Keep the minimap enabled.
-Turn off Player Vitals in Settings → Interface → Player / Vehicle Status.","Gardez la mini-carte activée.
-Désactivez les jauges natives dans Paramètres → Interface → État du joueur / véhicule."),13,"#DCEEE6"),"#243E3C","#3B7262"),24);Add(main,T(L("Automatic updates are enabled. Enjoy the game!","Les mises à jour automatiques sont actives. Bon jeu !"),12,"#A9CABB"),16);
+            Add(main,Card(T(L("Keep the minimap enabled.\nTurn off Player Vitals in Settings → Interface → Player / Vehicle Status.","Gardez la mini-carte activée.\nDésactivez les jauges natives dans Paramètres → Interface → État du joueur / véhicule."),13,"#DCEEE6"),"#243E3C","#3B7262"),24);Add(main,T(L("Automatic updates are enabled. Enjoy the game!","Les mises à jour automatiques sont actives. Bon jeu !"),12,"#A9CABB"),16);
         }
         main.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(.35,1,new Duration(TimeSpan.FromMilliseconds(220))));
     }
