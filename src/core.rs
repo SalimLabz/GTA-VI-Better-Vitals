@@ -246,6 +246,23 @@ impl Armor {
         if self.opacity<0.005 && desired==0. {*self=Self::default();}
     }
 }
+/// Stabilize uncertain fallback soft flags, while hard states and the wheel
+/// are always handled immediately by the existing visibility logic.
+#[derive(Default)]
+pub struct SoftVisibility { since:Option<u64>, hidden:bool }
+impl SoftVisibility{
+ pub fn step(&mut self,soft:bool,hard:bool,wheel:bool,now:u64)->bool{
+  if hard||wheel||!soft{self.since=None;self.hidden=false;return false}
+  if now.saturating_sub(*self.since.get_or_insert(now))>=110{self.hidden=true;}
+  self.hidden
+ }
+}
+#[cfg(test)]
+mod soft_visibility_tests{
+ use super::*;
+ #[test]fn no_flicker_on_transient_soft(){let mut f=SoftVisibility::default();for t in (0..1000).step_by(100){assert!(!f.step(true,false,false,t));assert!(!f.step(false,false,false,t+50));}}
+ #[test]fn persistent_soft_hides_and_wheel_clears(){let mut f=SoftVisibility::default();assert!(!f.step(true,false,false,0));assert!(!f.step(true,false,false,109));assert!(f.step(true,false,false,110));assert!(!f.step(true,false,true,111));assert!(!f.step(true,true,false,112));assert!(!f.step(true,false,false,113));}
+}
 #[derive(Default)]
 pub struct Reveal { pub hidden:bool, clear:Option<u64>, start:Option<u64>, ever:bool }
 impl Reveal {

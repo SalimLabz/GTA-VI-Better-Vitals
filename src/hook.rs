@@ -25,6 +25,7 @@ const FOV:u64=0x311391AF095691A5;const AIM:u64=0x46F61F889670BA90;const CINEMA:u
 const ITEM:u64=0x390A1492955C235D;const TASK:u64=0x0742F4121381B7F0;
 const REQUIRED:[u64;10]=[PLAYER,EXISTS,DEAD,MODEL,HEALTH,MAX_HEALTH,STAMINA,MAX_STAMINA,ABILITY,FOCUS];
 static MODULE:AtomicUsize=AtomicUsize::new(0);static KEYS:AtomicU32=AtomicU32::new(0);static MENU:AtomicU32=AtomicU32::new(0);static REGISTERED:AtomicU32=AtomicU32::new(0);static SOUND:AtomicU32=AtomicU32::new(0);
+static SLOW_OPTIONAL:AtomicU32=AtomicU32::new(0);
 extern "C" fn key(k:u32,_:u16,_:u8,_:i32,_:i32,was:i32,up:i32){if was==0&&up==0{match k{0x21=>{KEYS.fetch_xor(1,O::Relaxed);},0x22=>{KEYS.fetch_or(4,O::Relaxed);},0x7B=>{KEYS.fetch_or(8,O::Relaxed);},0x1b|0x4d=>{KEYS.fetch_or(2,O::Relaxed);},_=>{}}}}
 extern "C" fn opened(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(1,O::Relaxed);}
 extern "C" fn closed(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(0,O::Relaxed);}
@@ -37,8 +38,15 @@ extern "C" fn closed(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(
   // One-shot sounds are automatically stopped by ViceHook on reload.
  }
 }1}
+thread_local!{static SLOW_LOG:RefCell<Vec<u64>>=RefCell::new(Vec::new());}
 impl Api{
- fn raw(&self,id:u64,a:&[u64])->Option<[u64;2]>{(self.init)(id);for v in a{(self.push)(*v);}let p=(self.call)();if p.is_null(){None}else{Some(unsafe{[*p,*p.add(1)]})}}
+ fn raw(&self,id:u64,a:&[u64])->Option<[u64;2]>{
+  let t=Instant::now();(self.init)(id);for v in a{(self.push)(*v);}let p=(self.call)();
+  let result=if p.is_null(){None}else{Some(unsafe{[*p,*p.add(1)]})};
+  let us=t.elapsed().as_micros();
+  if us>5000&&SLOW_LOG.with(|v|{let mut seen=v.borrow_mut();if seen.len()>=16||seen.contains(&id){false}else{seen.push(id);true}}){self.message(&format!("BV perf native {id:016X}: {us} us"));}
+  result
+ }
  fn u(&self,id:u64,a:&[u64])->Option<u64>{self.raw(id,a).map(|v|v[0])}
  fn i(&self,id:u64,a:&[u64])->Option<f32>{self.u(id,a).map(|v|v as i32 as f32)}
  fn f(&self,id:u64,a:&[u64])->Option<f32>{self.u(id,a).map(|v|f32::from_bits(v as u32)).filter(|v|v.is_finite())}
@@ -253,22 +261,55 @@ impl ArmorProbe {
     fn pause(&mut self){if self.scanning{self.scanning=false;self.refresh=0;}}
 }
 
+// Session-wide guard: do not retry an optional native after a measured slow call,
+// even after a character swap. Cannot interrupt the first in-flight call.
+// Keep the original result from that call if valid.
+fn guarded_optional<T>(a:&Api,bit:u32,name:&str,call:impl FnOnce()->Option<T>)->Option<T>{
+    if SLOW_OPTIONAL.load(O::Relaxed)&bit!=0{return None}
+    let start=Instant::now();
+    let result=call();
+    let us=start.elapsed().as_micros();
+    if us>5000&&SLOW_OPTIONAL.fetch_or(bit,O::Relaxed)&bit==0{
+        a.message(&format!("BV perf: {name} took {us} us; suspended until restart"));
+    }
+    result
+}
 #[derive(Default)]
 struct AdrenalineProbe{
     next:u64, inventory:Option<u64>, state:Adrenaline,
+    slot:u8, count:Option<i32>, depletion:Option<f32>, recharge:Option<f32>,
 }
 impl AdrenalineProbe {
     fn sample(&mut self,a:&Api,p:[u64;2],now:u64,max:[Option<f32>;2],focus:Option<f32>,base:f32,support:[bool;4]){
         if now<self.next{return}
-        self.next=now+1000;
-        if self.inventory.is_none()&&support[0] {
-            self.inventory=a.u(INV_ID,&p).map(|v|v as u32 as u64).filter(|v|*v!=0&&*v!=0xffffffff);
+        // Spread the same existing reads across separate samples, instead of
+        // synchronously querying inventory and both stamina multipliers in one frame.
+        match self.slot{
+            0=>{
+                if self.inventory.is_none()&&support[0] {
+                    self.inventory=guarded_optional(a,1,"INV_ID",||a.u(INV_ID,&p)).map(|v|v as u32 as u64).filter(|v|*v!=0&&*v!=0xffffffff);
+                    self.slot=1;self.next=now+75;return
+                }
+                self.slot=1;
+            }
+            _=>{}
         }
-        let count=if support[1]{self.inventory.and_then(|id|a.u(INV_COUNT,&[id,ADRENALINE_ITEM,0])).map(|v|v as i32).filter(|v|(0..=10000).contains(v))}else{None};
-        let snap=EffectSnapshot{health:max[0],stamina:max[1],focus_extra:focus.map(|v|(v-base).max(0.)),
-          depletion:if support[2]{a.f(STAMINA_DEPLETION,&p)}else{None},recharge:if support[3]{a.f(STAMINA_RECHARGE,&p)}else{None}};
-        self.state.sample(now,count,snap);
-
+        match self.slot{
+            1=>{
+                self.count=if support[1]{self.inventory.and_then(|id|guarded_optional(a,2,"INV_COUNT",||a.u(INV_COUNT,&[id,ADRENALINE_ITEM,0]))).map(|v|v as i32).filter(|v|(0..=10000).contains(v))}else{None};
+                self.slot=2;self.next=now+75;
+            }
+            2=>{
+                self.depletion=if support[2]{guarded_optional(a,4,"STAMINA_DEPLETION",||a.f(STAMINA_DEPLETION,&p))}else{None};
+                self.slot=3;self.next=now+75;
+            }
+            _=>{
+                self.recharge=if support[3]{guarded_optional(a,8,"STAMINA_RECHARGE",||a.f(STAMINA_RECHARGE,&p))}else{None};
+                let snap=EffectSnapshot{health:max[0],stamina:max[1],focus_extra:focus.map(|v|(v-base).max(0.)),depletion:self.depletion,recharge:self.recharge};
+                self.state.sample(now,self.count,snap);
+                self.slot=0;self.next=now+750;
+            }
+        }
     }
 }
 
@@ -320,7 +361,7 @@ extern "C" fn run(){
  let Some(dir)=directory()else{return};let Some(art)=Art::load(&a)else{return};
  crate::updater::start(&dir);
  let mut notice=UpdateNotice::load(&a,&dir);
- let renderer=RenderLink::new(&dir);let mut legacy_radar=if renderer.is_none(){Some(crate::radar_link::RadarLink::new(&dir))}else{None};let mut prior_radar=0;let mut prior_external=false;
+ let renderer=RenderLink::new(&dir);let mut legacy_radar=if renderer.is_none(){Some(crate::radar_link::RadarLink::new(&dir))}else{None};let mut soft_filter=SoftVisibility::default();let mut prior_radar=0;let mut prior_external=false;
  let enabled=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="heartbeat=0")).unwrap_or(true);
  let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut survey=crate::dialogue::DialogueSurvey::new(dir.clone());
  let subtitle_count=unsafe{sym::<extern "C" fn()->i32>(b"hudSubtitleCount\0")};
@@ -331,7 +372,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.14 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.15 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -363,6 +404,7 @@ extern "C" fn run(){
   let mut wheel=ui.wheel;
   let blocking=!valid||MENU.load(O::Relaxed)!=0||now<prehide||ui.explicit_hard||cx.black||cx.cinema;
   let (mut hard,mut soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active,wheel);
+  soft=soft_filter.step(soft,hard,wheel,now);
   let fallback_hidden=hard||soft;
   let (healthy,external,mut visual_radar)=renderer.as_ref().map(|r|r.status()).unwrap_or((false,false,0));
   if healthy{legacy_radar=None;}else if now>5000&&legacy_radar.is_none(){legacy_radar=Some(crate::radar_link::RadarLink::new(&dir));}
