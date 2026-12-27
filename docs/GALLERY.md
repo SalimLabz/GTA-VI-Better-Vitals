@@ -1,4 +1,14 @@
-# HUD gallery — 2.0 Stable
+# HUD gallery — Better Vitals
+
+## 2.1.0 design previews
+
+![New HUD visuals — radar synchronization and bonus markers](../media/v2.1/vitals.webp)
+
+![Graphical installer preview](../media/v2.1/setup.webp)
+
+![Automatic update and popup illustration](../media/v2.1/updates.webp)
+
+These are illustrative design previews of 2.1.0. The recordings and older animations below depict the 2.0.0 build.
 
 ## In-game footage — 2.0 Stable
 
@@ -21,7 +31,7 @@ Recorded in Story Mode with the Rust build. These are trimmed, silent loops take
 | HUD hiding when necessary | ![Pause menu](../media/gameplay-v2/pause-hide-hq.webp) |
 
 
-## Animated HUD state illustrations
+## Animated HUD state illustrations — 2.0.0
 
 These independently looping illustrations are rendered using the shipped textures and Rust state logic. They are not gameplay footage; they isolate each visual effect for easier viewing.
 

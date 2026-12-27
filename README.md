@@ -1,97 +1,109 @@
 <div align="center">
 
-<img src="media/v2/banner.png" alt="GTA VI Better Vitals 2.0 Stable" width="100%">
+<img src="media/v2.1/banner.webp" width="100%" alt="Better Vitals 2.1.0 — Health, Stamina, Focus in one radar-synchronized HUD">
 
-**Health. Stamina. Focus. All in one HUD.**
+# GTA VI Better Vitals
 
-![Stable](https://img.shields.io/badge/version-2.0%20Stable-EC82AD?style=flat-square)
-![Rust](https://img.shields.io/badge/Rust-native-8575C4?style=flat-square)
-![Windows](https://img.shields.io/badge/platform-Windows%20x64-65BFAE?style=flat-square)
-![License](https://img.shields.io/badge/license-GPL--3.0-EC82AD?style=flat-square)
+[![Download latest release](https://img.shields.io/badge/DOWNLOAD-2.1.0%20STABLE-D9B3F5?style=for-the-badge&logo=github&logoColor=252137)](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v2.1.0/GTA-VI-Better-Vitals-2.1.0-Windows.zip)
+[![Windows x64](https://img.shields.io/badge/Windows-x64-91DCC8?style=for-the-badge)](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/latest)
+[![Rust](https://img.shields.io/badge/Rust-native-E5A8BD?style=for-the-badge&logo=rust&logoColor=252137)](https://github.com/SalimLabz/GTA-VI-Better-Vitals/tree/v2.1.0)
 
-**[Download 2.0 Stable](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v2.0.0/GTA-VI-Better-Vitals-2.0.0-Windows.zip)** · [Releases](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose)
+[**Latest release**](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/latest) · [Installation](#installation) · [Automatic updates](#automatic-updates) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose)
 
 </div>
 
-A compact Story Mode, GTA V inspired HUD beneath the minimap, with responsive vitals, subtle animations and optional heartbeat audio.
+**Better Vitals brings health, stamina and focus together beneath the minimap** in a compact, responsive Story Mode HUD. It also features a separate armor gauge, adaptive bonus indicators, adrenaline feedback and an optional critical-health heartbeat.
 
-## What's new in 2.0
+Version **2.1.0** succeeds 2.0.0 with a redesigned Windows installer, automatic updates, visual radar detection, refined artwork and more accurate character-specific vitals.
 
-- **Native Rust rewrite:** no Lua runtime required, lower measured script overhead.
-- **Sharper vitals:** richer rose, teal and lavender colors; smooth health loss, red loss icons and matching-color recovery pulses.
-- **Armor:** separate rounded blue strip, calibrated to actual armor capacity.
-- **Adrenaline:** fast gold sweep, synchronized activation and expiry pulses.
-- **Boosts:** distinct surplus fill, subtle notches, pickup flash and normal-first refills.
-- **Context awareness:** hides in menus, inspection and supported cinematic/dialogue states; stays visible in the weapon/item wheel and during detected phone calls. Subtle opacity reveal.
-- **Optional heartbeat:** critical-health double heartbeat and visual warning; choose Silent during setup.
-- **Automatic setup:** launcher discovery, safe migration, updates and uninstall. No startup notifications or performance probe.
+## What's new in 2.1.0
 
-## In-game footage
+<img src="media/v2.1/vitals.webp" width="100%" alt="Illustrative comparison of normal and bonus colors, longer notches and radar-following HUD visibility">
 
-<img src="media/gameplay-v2/free-roam.jpg" alt="Better Vitals 2.0 under the minimap during free roam" width="720">
-
-| Armor in combat | Adrenaline activation |
+| Feature | What changed |
 |---|---|
-| ![Actual gameplay — armor strip](media/gameplay-v2/armor-damage-hq.webp) | ![Actual gameplay — gold adrenaline transition](media/gameplay-v2/adrenaline-on-hq.webp) |
+| **Radar synchronization** | Follows the minimap's actual on-screen visibility instead of hiding just because you press a control or enter a dialogue. |
+| **Responsive rendering** | Independent click-through renderer keeps visibility responsive even when the game slows down in menus, including vehicle radio. Improved filtering reduces unnecessary flicker. |
+| **More accurate vitals** | Health and stamina follow native values and capacity, including skill progression and boosts. Focus tracking uses a rank-derived baseline and observed temporary peaks, with saved character-specific calibration as a fallback. |
+| **Character switching** | Refreshes the gauges for the newly active character and clears stale transient bonus, armor, heartbeat and damage indicators. |
+| **Refined visual design** | Softer colors, reduced fill opacity, darker surplus fills, extended opposing bonus notches, and corrected full-bonus end caps across all three gauges. |
+| **Less redundant work** | Skips unchanged HUD redraws and unnecessary normal-gameplay capture work; staggers optional native queries. |
+| **New setup and automatic updates** | Animated bilingual Windows installer and a built-in verified update mechanism. Radar tracking and automatic updates are included, not optional switches. |
 
-[Watch all nine gameplay loops](docs/GALLERY.md#in-game-footage--20-stable).
+The weapon and item wheel remains an intentional exception: Better Vitals stays visible there. Pause, loading and cinematic protections are retained. The HUD still provides smooth health loss, matching recovery pulses, blue armor, gold adrenaline feedback and critical-health warnings.
 
-## Animated previews
-
-*Illustrative previews generated from the 2.0 textures and Rust state machine, not in-game footage.*
-
-| Health loss | Health recovery |
-|---|---|
-| ![Health damage trail with red icon pulse](media/v2/health-loss.gif) | ![Health gain with pink icon pulse](media/v2/health-recovery.gif) |
-| **Armor depletion** | **Adrenaline activation** |
-| ![Blue armor strip](media/v2/armor.gif) | ![Gold sweep and pulse](media/v2/adrenaline-on.gif) |
-| **Bonus pickup** | **Critical health** |
-| ![Bonus segments flash](media/v2/bonus-gain.gif) | ![Critical health and visual heartbeat](media/v2/critical-health.gif) |
-
-**[All HUD states — stamina, focus, bonus drain/refill, adrenaline expiry and reveal](docs/GALLERY.md)** · [Heartbeat audio preview](media/heartbeat-preview.mp3?raw=true)
-
-## Performance
-
-Lua 1.3 and the Rust 2.0 test build were compared in-game using 60-second HUD-on captures. On the same coarse work-time metric, Rust measured **0.042 ms vs 0.307 ms per callback (about 86% less)**. The Rust high-resolution measurement was approximately 0.015 ms per callback. These are plugin measurements, not total game frame times. Results vary by system; no guaranteed FPS increase.
-
-[Benchmark details and test coverage](docs/TESTING.md)
+[Read the complete 2.1.0 changelog](CHANGELOG.md#210--stable).
 
 ## Installation
 
-**Requirements:** **ViceHook 0.18.0+**, supported game build 1.0.2.1 (b99f876b). VODKA is gameplay-tested; other compatible launcher locations can be selected but are not yet gameplay-verified.
+<img src="media/v2.1/setup.webp" width="100%" alt="Illustrative 2.1.0 graphical installer showing detected ViceHook destination and backup notice">
 
-1. Close the game and launcher.
-2. [Download the Windows ZIP](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v2.0.0/GTA-VI-Better-Vitals-2.0.0-Windows.zip) and extract all files.
-3. Double-click **Install GTA VI Better Vitals.cmd**.
-4. Choose the detected launcher (or enter its ViceHook folder), select Heartbeat or Silent, and confirm.
+**Requirements:** Windows x64, ViceHook 0.18.0+, supported game build 1.0.2.1 (UI signature b99f876b). VODKA is gameplay-tested; other compatible ViceHook launcher locations can be selected, but are not gameplay-verified.
+
+1. Close the game and its launcher.
+2. [**Download Better Vitals 2.1.0 for Windows**](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v2.1.0/GTA-VI-Better-Vitals-2.1.0-Windows.zip).
+3. Extract the **entire ZIP** into one folder.
+4. Open **Better Vitals Setup.exe**, choose the detected installation or browse to the folder containing `ViceHook.dll`, then click **Install**.
 5. Start Story Mode.
 
+The installer supports **English and French**, animated page transitions and real installation progress. Existing settings and calibrations are retained and recognized older files are backed up. No configuration is required for radar tracking or automatic updates.
+
 > [!IMPORTANT]
-> **Disable native vitals to avoid duplicate gauges.**
->
-> Settings → Interface → Player / Vehicle Status → **Player Vitals: Off (None)**.
->
-> Keep the minimap enabled.
+> In the game, go to **Settings → Interface → Player / Vehicle Status → Player Vitals: Off (None)** to prevent duplicate bars. **Keep the minimap enabled.**
 
-**Page Up** is the only hotkey. Menu detection and calibration are automatic.
+[Detailed installation guide](INSTALLATION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
-## Update & uninstall
+## Automatic updates
 
-| Action | How |
+<img src="media/v2.1/updates.webp" width="100%" alt="Three-stage auto-update process and illustrative Better Vitals updated successfully notification">
+
+Once 2.1.0 is installed, updating is automatic:
+
+1. **When you launch the game:** Better Vitals checks for a newer stable release on its official GitHub repository. If one is available, it downloads and verifies the archive and its payload with SHA-256.
+2. **When you close the game:** the updater waits until the game and HUD helpers have exited and files are unlocked. It preserves your settings and calibration, backs up the old installation and applies the verified update. It never interrupts gameplay to replace files.
+3. **On your next launch:** the new version loads, and an English confirmation appears in-game once the HUD can display it: **Better Vitals updated successfully**, with the previous and new version numbers in bold and a small arrow, for example **v2.1.0 → v2.1.1**.
+
+There is nothing to click or configure. The version numbers above are an example, not an announced release. If verification or installation fails, the updater skips the update or restores the previous files; temporary file-lock failures may be retried after rollback is verified.
+
+> **Upgrading from 2.0.0?** Install 2.1.0 manually once using the new setup, because 2.0.0 did not include automatic updates. Anyone who installed an intermediate 2.2.x development build also needs this one-time manual installation due to the consolidated version numbering.
+
+Update log: `%LOCALAPPDATA%\GTA VI Better Vitals\auto-update.log`.
+
+## In-game gallery
+
+The following genuine gameplay recordings are from the **previous 2.0.0 release**. They demonstrate the core HUD placement and feedback. The updated 2.1.0 diagrams above illustrate the new palette and visibility behavior; they are not recorded gameplay.
+
+<img src="media/gameplay-v2/free-roam.jpg" alt="Actual Better Vitals 2.0 gameplay — HUD beneath minimap during free roam" width="100%">
+
+| Armor in combat | Adrenaline activation |
 |---|---|
-| Update | Close the game and run **Update GTA VI Better Vitals.cmd**. It checks stable GitHub releases, verifies the download and preserves settings. |
-| Uninstall | Close the game and run **Uninstall GTA VI Better Vitals.cmd**. It backs up and removes only Better Vitals files. Re-enable Player Vitals in the game's settings. |
+| ![Actual gameplay — armor strip, v2.0](media/gameplay-v2/armor-damage-hq.webp) | ![Actual gameplay — adrenaline transition, v2.0](media/gameplay-v2/adrenaline-on-hq.webp) |
 
-Upgrading from Lua 1.x? Download the 2.0 ZIP and use its new installer; it migrates the recognized old files. Keep the extracted 2.0 package together. [Installation details](INSTALLATION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+[Full HUD gallery — gameplay and animated state previews](docs/GALLERY.md) · [Heartbeat audio preview](media/heartbeat-preview.mp3?raw=true)
+
+## Controls and maintenance
+
+- **Page Up** — toggle Better Vitals.
+- **Page Down** — if needed, confirm visibly full, unboosted native focus for the current character.
+- Critical-health heartbeat remains configurable in `BetterVitals/settings.ini` (`heartbeat=0` for silent visual warnings).
+- For a manual update or uninstall, close the game and launcher, then use the corresponding maintenance CMD file in the extracted official package. Uninstall backs up and removes recognized Better Vitals files only; re-enable native Player Vitals afterward.
+
+## Performance and verification
+
+2.1.0 uses the native Rust plugin and an independent HUD renderer; no DirectX hook is required for radar detection. It avoids unnecessary capture and redraw work during ordinary gameplay.
+
+The Windows release passed **60 Rust tests**, renderer checks and graphical installer tests, including fresh installation, backup and calibration retention. All **66 payload files** and the published ZIP checksum were verified. These are automated tests, not a guarantee of FPS or compatibility on every PC. Focus boost expiry is inferred rather than read from a confirmed native expiry event.
+
+[Testing and performance details](docs/TESTING.md) · [2.1.0 release build](https://github.com/SalimLabz/GTA-VI-Better-Vitals/actions/runs/52173609809)
 
 ## Developers & community
 
-Found a bug or an unexpected HUD state? Please [open an issue](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose). Include the mod version, launcher/build, a short description, reproduction steps and relevant log lines.
+Found a bug? [Open an issue](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose) with your version, launcher/build, a short description, reproduction steps and relevant log excerpts. Please redact personal paths.
 
-Pull requests are welcome — bug fixes, performance improvements, accessibility, compatibility and documentation. See [Contributing](CONTRIBUTING.md) for the Rust build and testing workflow.
+[Source for the published 2.1.0 release](https://github.com/SalimLabz/GTA-VI-Better-Vitals/tree/v2.1.0) · [Contributing](CONTRIBUTING.md) · [GPL-3.0](LICENSE.txt)
 
 ## Credits
 
-SalimLabz · [GPL-3.0](LICENSE.txt) · Heartbeat recording by Benboncan ([CC BY 3.0](AUDIO-CREDITS.txt)) · [ViceHook](https://github.com/0x000NULL/vicehook).
+SalimLabz · Heartbeat recording by Benboncan ([CC BY 3.0](AUDIO-CREDITS.txt)) · [ViceHook](https://github.com/0x000NULL/vicehook).
 
 Unofficial fan-made Story Mode mod. Not affiliated with Rockstar Games or Take-Two. No game files are distributed.

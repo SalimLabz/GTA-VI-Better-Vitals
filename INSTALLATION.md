@@ -1,27 +1,46 @@
-# Installation and maintenance
+# Installation and maintenance — 2.1.0
+
+[Latest release](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/latest) · [Back to README](README.md)
+
+![Illustrative graphical installer preview](media/v2.1/setup.webp)
 
 ## Requirements
 - Windows 10/11 x64, ViceHook 0.18.0+.
-- Story Mode, game build Xbox Series 1.0.2.1 / timestamp 1794606036, known UI signature b99f876b.
-- VODKA is the tested launcher. LARP, Darner, VISE and compatible ViceHook directories may be discovered, but gameplay compatibility is not guaranteed.
+- Story Mode, supported game build 1.0.2.1 / timestamp 1794606036, known UI signature b99f876b.
+- VODKA is gameplay-tested. Other compatible launcher locations can be selected manually, but gameplay compatibility is not guaranteed.
 
 ## Install
-1. Download the Windows ZIP from the [release page](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases) or the [official archive](https://github.com/SalimLabz/GTA-VI-Better-Vitals/raw/main/downloads/GTA-VI-Better-Vitals-2.0.0-Windows.zip).
-2. Close the game and launcher. Extract every file to a normal folder.
-3. Run **Install GTA VI Better Vitals.cmd**. Choose the detected ViceHook directory, or enter its location manually. The manager validates the folder and prompts again for invalid choices.
-4. Choose Heartbeat or Silent. Confirm. Prior recognized Lua or Rust installations are backed up and removed from the active mod folder.
+1. Close the game and launcher.
+2. [Download the official 2.1.0 Windows ZIP](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v2.1.0/GTA-VI-Better-Vitals-2.1.0-Windows.zip) and extract every file into one normal folder.
+3. Launch **Better Vitals Setup.exe**. The installer automatically selects a compatible existing location when found. You may browse to the exact mods folder containing `ViceHook.dll`.
+4. Click **Install** and wait for confirmation. Existing recognized files are backed up, and settings and calibration are preserved. Visual radar tracking and automatic updates are built in.
 5. Start Story Mode.
 
 > [!IMPORTANT]
 > Settings → Interface → Player / Vehicle Status → **Player Vitals: Off (None)**. Leave the minimap enabled.
 
-## Update
-Keep all three CMD launchers with the PowerShell manager. Close the game and launcher, run **Update GTA VI Better Vitals.cmd**, select the installation and confirm the stable release. The manager checks the official asset, verifies SHA-256, preserves heartbeat and calibration by default, and rolls back if placement fails. It never installs prereleases or downgrades.
+## How automatic updates work
+
+![Update workflow and example notification](media/v2.1/updates.webp)
+
+- The mod checks stable official GitHub releases at game launch.
+- A newer version is downloaded and verified using SHA-256, including its payload manifest.
+- The updater waits until the game and HUD helpers have exited and files are unlocked. A backup is made before replacement; settings and calibration are preserved.
+- On the next game launch, when the HUD can display it, an English pop-up confirms the successful update: **Better Vitals updated successfully**, with bold version numbers and an arrow between the old and new version.
+- Failed verification cancels the update; attempted replacements use safe rollback, and a temporary lock can trigger a verified retry.
+
+Check `%LOCALAPPDATA%\GTA VI Better Vitals\auto-update.log` if an update fails. No global PowerShell execution-policy changes are necessary.
+
+**2.0.0 and older:** install 2.1.0 manually once; 2.0.0 has no automatic updater. Users of intermediate 2.2.x development builds also need to install 2.1.0 manually once because of the version consolidation.
+
+For manual maintenance, the extracted package retains the update/uninstall CMD launchers. Close the game and launcher first.
 
 ## Uninstall
-Run **Uninstall GTA VI Better Vitals.cmd** with the game and launcher closed. Select and confirm. Only recognized mod files are moved into a sibling BetterVitals-Backups folder. Other mods, ViceHook, game saves and configuration are untouched. Re-enable Player Vitals in the game. Previous backups are not automatically reactivated.
+Run **Uninstall GTA VI Better Vitals.cmd**, select the installation and confirm. Only recognized mod files are moved to a sibling `BetterVitals-Backups` folder. Other mods, ViceHook, game saves and settings are not intentionally modified. Re-enable Player Vitals in the game's interface settings if desired.
 
 ## Controls
-**Page Up** toggles the HUD. No other mod hotkeys.
+- **Page Up:** toggle the HUD.
+- **Page Down:** confirm full unboosted focus for the current character when the native focus gauge is visibly full.
+- To disable only the critical-health heartbeat, set `heartbeat=0` in `BetterVitals/settings.ini` with the game closed.
 
-For help: [troubleshooting](docs/TROUBLESHOOTING.md) or [issues](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues).
+[Help and troubleshooting](docs/TROUBLESHOOTING.md) · [Report an issue](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose)

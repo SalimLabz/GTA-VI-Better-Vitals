@@ -1,5 +1,16 @@
 # Testing and performance
 
+## 2.1.0 release verification
+
+- 60 Rust unit/regression tests passed on Windows x64 (57 plugin tests and 3 radar reader tests).
+- Independent renderer self-test passed: visibility, debounce, alpha and all 60 artwork files.
+- Installer compiled and passed bilingual UI self-test, fresh installation and migration, including backup, calibration and preference retention.
+- Verified locked-file handling, rollback/retry and the two checksum-verified updater scripts.
+- All 66 payload hashes and the published release ZIP SHA-256 were verified.
+- The user reported the underlying HUD behavior working on VODKA. The new installer and other launcher/display combinations have not been independently gameplay-validated on all PCs.
+
+[Windows release build](https://github.com/SalimLabz/GTA-VI-Better-Vitals/actions/runs/52173609809). Automated checks do not constitute an FPS benchmark. The following comparison is historical, not a new 2.1.0 result.
+
 ## Lua vs Rust
 
 In-game tests were performed using instrumented Lua 1.3 and Rust 2.0 alpha.7 builds (VODKA, ViceHook 0.18.0, game build 1.0.2.1). Each completed HUD-on measurement followed a 10-second warm-up with a 60-second capture.
@@ -16,7 +27,7 @@ On the comparable coarse timer, Rust measured 86.2% less callback work (~7.2× l
 
 The Lua HUD-off capture completed; the Rust HUD-off capture did not produce a final result in the supplied log. No HUD-off ratio is claimed. These are single in-game sampling windows, not a standardized FPS benchmark, not total CPU/GPU usage and not a guarantee of zero overhead. Callback frequency is not necessarily rendered FPS. The instrumentation is removed in Stable.
 
-## Stable verification
+## 2.0.0 stable verification
 
 - 18 pure Rust regression tests passed (boosts, health trail, armor, adrenaline, visibility, phone dialogue exemption).
 - Windows x64 optimized release compiled; exact phone-fix build subsequently validated in gameplay on VODKA.
