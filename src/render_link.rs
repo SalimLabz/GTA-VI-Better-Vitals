@@ -15,7 +15,6 @@ impl RenderLink{
  fn word(&self,i:usize)->&AtomicU32{unsafe{&*self.p.add(i)}}
  pub fn new(dir:&Path)->Option<Self>{
   let settings=std::fs::read_to_string(dir.join("settings.ini")).unwrap_or_default();
-  if settings.lines().any(|l|l.trim().eq_ignore_ascii_case("radar_visual=0")){return None}
   let external=!settings.lines().any(|l|l.trim().eq_ignore_ascii_case("external_render=0"));
   let name=format!("Local\\BetterVitals228-{}-{}",std::process::id(),unsafe{GetTickCount64()});
   let wide:Vec<u16>=name.encode_utf16().chain(Some(0)).collect();

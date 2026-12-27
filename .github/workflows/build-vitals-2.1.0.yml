@@ -1,0 +1,155 @@
+name: Build BetterVitals 2.1.0
+on:
+  push:
+    branches: [build-bettervitals-210-final]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test and compile Windows x64
+        shell: pwsh
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --offline --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --offline --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile independent Windows HUD renderer
+        shell: pwsh
+        run: |
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $source=(Resolve-Path -LiteralPath 'tools\RadarRenderer.cs').Path
+          $out=Join-Path (Resolve-Path -LiteralPath 'target\x86_64-pc-windows-msvc\release').Path 'radar_renderer.exe'
+          & $csc /nologo /target:winexe /platform:x64 /unsafe /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$out" $source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile graphical Windows installer
+        shell: pwsh
+        run: |
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $refs=Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8'
+          $out=Join-Path (Resolve-Path 'target/x86_64-pc-windows-msvc/release').Path 'setup.exe'
+          $args=@('/nologo','/target:winexe','/platform:x64','/optimize+',"/out:$out")
+          foreach($name in @('PresentationFramework','PresentationCore','WindowsBase','System.Xaml','System.Windows.Forms')){$args+=("/r:"+ (Join-Path $refs "$name.dll"))}
+          $args+=@('/resource:tools/SetupBackend.ps1,SetupBackend.ps1','/resource:tools/Manager-220.ps1,Manager-220.ps1','tools/Setup.cs')
+          & $csc @args
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Retrieve the original installer and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git show '2d356fc39a8bd678cb0a6bc1e5d6df1ce16802b6:downloads/GTA-VI-Better-Vitals-2.0.0-Windows.zip' > seed.zip
+      - name: Package and exercise the installed-version upgrade
+        shell: pwsh
+        run: ./tools/Package-210.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GTA-VI-Better-Vitals-2.1.0-Windows
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    needs: package
+    if: github.repository == 'SalimLabz/GTA-VI-Better-Vitals' && github.ref == 'refs/heads/build-bettervitals-210-final'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: SalimLabz/GTA-VI-Better-Vitals
+      TAG: v2.1.0
+      BUILD_COMMIT: ${{ github.sha }}
+      ZIP: GTA-VI-Better-Vitals-2.1.0-Windows.zip
+    steps:
+      - name: Verify the tested package from this workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GH_REPO" --name GTA-VI-Better-Vitals-2.1.0-Windows --dir delivery
+          cd delivery
+          sha256sum -c "$ZIP.sha256"
+          python - <<'PY'
+          import hashlib,json,zipfile,os
+          with zipfile.ZipFile(os.environ['ZIP']) as z:
+              assert z.testzip() is None
+              names={n.replace(chr(92),'/'):n for n in z.namelist()}
+              m=json.loads(z.read(names['release.json']).decode('utf-8-sig'))
+              assert m['version']=='2.1.0'
+              assert z.read(names['Better Vitals Setup.exe'])[:2]==b'MZ'
+              for n,digest in m['files'].items():
+                  assert hashlib.sha256(z.read(names['payload/'+n])).hexdigest()==digest,n
+              print('Verified',len(m['files']),'payload files')
+          PY
+      - name: Publish latest without overwriting existing releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > stable-tags.txt
+          python - <<'PY'
+          import re
+          for tag in open('stable-tags.txt'):
+              m=re.fullmatch(r'v?(\d+)\.(\d+)(?:\.(\d+))?\s*',tag)
+              if m and tuple(int(x or 0) for x in m.groups()) > (2,2,16):
+                  raise SystemExit('Existing equal/newer stable version: '+tag.strip())
+          PY
+          # Replace only the explicitly authorized destination version after package verification.
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GH_REPO" --yes --cleanup-tag
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            gh api --method DELETE "repos/$GH_REPO/git/refs/tags/$TAG"
+          fi
+          gh release create "$TAG" "delivery/$ZIP" "delivery/$ZIP.sha256" --repo "$GH_REPO" --target "$BUILD_COMMIT" --draft --title "Better Vitals 2.1.0" --notes-file delivery/RELEASE-NOTES.md
+          mkdir verify
+          gh release download "$TAG" --repo "$GH_REPO" --pattern "$ZIP" --pattern "$ZIP.sha256" --dir verify
+          cmp "delivery/$ZIP" "verify/$ZIP"
+          cmp "delivery/$ZIP.sha256" "verify/$ZIP.sha256"
+          (cd verify && sha256sum -c "$ZIP.sha256")
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --latest
+          gh api "repos/$GH_REPO/releases/latest" > latest.json
+          python - <<'PY'
+          import json,os
+          r=json.load(open('latest.json'))
+          assert r['tag_name']==os.environ['TAG'] and not r['draft'] and not r['prerelease']
+          assets={a['name']:a for a in r['assets']}
+          for n in (os.environ['ZIP'], os.environ['ZIP']+'.sha256'):
+              assert assets[n]['browser_download_url']=='https://github.com/'+os.environ['GH_REPO']+'/releases/download/'+os.environ['TAG']+'/'+n
+          print('VERIFIED LATEST PUBLIC RELEASE',r['html_url'])
+          PY
+      - name: Remove superseded development releases and tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' > release-tags.txt
+          gh api --paginate "repos/$GH_REPO/tags?per_page=100" --jq '.[].name' > all-tags.txt
+          python - <<'PY'
+          import re
+          def superseded(tag):
+              m=re.fullmatch(r'v?(\d+)\.(\d+)(?:\.(\d+))?',tag)
+              return bool(m and (2,0,0)<tuple(int(x or 0) for x in m.groups())<=(2,2,16) and tag!='v2.1.0')
+          for source,out in [('release-tags.txt','remove-releases.txt'),('all-tags.txt','remove-tags.txt')]:
+              with open(out,'w') as f:
+                  for tag in sorted(set(open(source).read().splitlines())):
+                      if superseded(tag): f.write(tag+'\n')
+          PY
+          while IFS= read -r tag; do
+            echo "Deleting superseded release $tag"
+            gh release delete "$tag" --repo "$GH_REPO" --yes --cleanup-tag
+          done < remove-releases.txt
+          while IFS= read -r tag; do
+            if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+              gh api --method DELETE "repos/$GH_REPO/git/refs/tags/$tag"
+            fi
+          done < remove-tags.txt
+          gh api "repos/$GH_REPO/releases/latest" --jq .tag_name | grep -Fx "$TAG"
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name'

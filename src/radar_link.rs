@@ -5,8 +5,7 @@ use crate::radar_pixels::Stable;
 pub struct RadarLink{child:Option<Child>,stable:Stable,last:u64,next:u64,state:u8}
 impl RadarLink{
  pub fn new(dir:&Path)->Self{
-  let disabled=std::fs::read_to_string(dir.join("settings.ini")).is_ok_and(|s|s.lines().any(|l|l.trim().eq_ignore_ascii_case("radar_visual=0")));
-  let child=if disabled{None}else{Command::new(dir.join("radar_reader.exe")).arg(std::process::id().to_string()).stdout(Stdio::piped()).stderr(Stdio::null()).stdin(Stdio::null()).creation_flags(0x08000000).spawn().ok()};
+  let child={Command::new(dir.join("radar_reader.exe")).arg(std::process::id().to_string()).stdout(Stdio::piped()).stderr(Stdio::null()).stdin(Stdio::null()).creation_flags(0x08000000).spawn().ok()};
   Self{child,stable:Stable::default(),last:0,next:0,state:0}
  }
  pub fn tick(&mut self,now:u64)->u8{

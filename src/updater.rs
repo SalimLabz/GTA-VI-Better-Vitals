@@ -4,7 +4,6 @@ use std::{path::Path,process::Command,os::windows::process::CommandExt,sync::ato
 static STARTED:AtomicBool=AtomicBool::new(false);
 pub fn start(dir:&Path) {
  if STARTED.swap(true,Ordering::Relaxed){return}
- if std::fs::read_to_string(dir.join("settings.ini")).map(|s|s.lines().any(|l|l.trim().eq_ignore_ascii_case("auto_update=0"))).unwrap_or(false){return}
  let helper=dir.join("AutoUpdate.ps1");
  if !helper.is_file(){return}
  let Some(system)=std::env::var_os("SystemRoot") else{return};

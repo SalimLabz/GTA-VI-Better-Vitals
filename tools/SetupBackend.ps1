@@ -1,0 +1,49 @@
+param([Parameter(Mandatory=$true)][string]$Root,[Parameter(Mandatory=$true)][string]$Target)
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$mutex=[Threading.Mutex]::new($false,'Local\BetterVitalsAutoStart')
+$locked=$false
+function Step([int]$Percent){[Console]::WriteLine("BVSTEP $Percent")}
+try{
+    try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
+    if(!$locked){throw 'Another Better Vitals installation or update is active. Close the game and try again.'}
+    . (Join-Path $PSScriptRoot 'Manager-220.ps1') -Action Install
+    Step 8
+    $targetPath=Normal $Target
+    if(!$targetPath -or !(Test-Path -LiteralPath (Join-Path $targetPath 'ViceHook.dll') -PathType Leaf)){throw 'Select the exact mods folder containing ViceHook.dll.'}
+    $release=Read-Package $Root
+    if($release.version -ne '2.1.0'){throw 'This installer expects the Better Vitals 2.1.0 package.'}
+    $info=Inspect $targetPath
+    if($info.Conflict){throw 'Unrecognized Better Vitals files found. Nothing was changed.'}
+    if(!(Test-InstallVersion $info.Version $release.version)){throw 'A newer unrelated version is already installed. No files changed.'}
+    $parent=(Split-Path -Parent $targetPath)+'\'
+    $running=@(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        $name=$_.ProcessName
+        if($name -match '^(vodka(?:-launcher)?|larp|darner|gta6|gta_vi|vise|radar_renderer|radar_reader)$'){return $true}
+        try{$_.Path -and $_.Path.StartsWith($parent,[StringComparison]::OrdinalIgnoreCase) -and $name -match '(?i)vodka|larp|darner|gta|vise'}catch{$false}
+    })
+    if($running.Count){throw 'Close GTA VI, its launcher and any Better Vitals helper before installing.'}
+    if($info.Owned -and (Test-Path -LiteralPath $info.Asi -PathType Leaf)){Wait-UpdateReady $info '' -TimeoutSeconds 10}
+    Step 33
+    # Apply-Install stages verified files, saves old files, and rolls back on error.
+    $prior=$info.Version
+    $heartbeat=Get-Heartbeat $info
+    $info=Inspect $targetPath
+    if($info.Conflict -or $info.Version -ne $prior){throw 'Installation changed during verification. Try again.'}
+    Step 50
+    Apply-Install $info $Root $release $heartbeat
+    Step 90
+    $after=Inspect $targetPath
+    if(!$after.Owned -or $after.Version -ne $release.version -or (Get-FileHash -LiteralPath $after.Asi).Hash -ine $release.asi_sha256){throw 'Installation could not be verified. Your backup is retained.'}
+    if($prior -match '^\d+\.\d+\.\d+$' -and $prior -ne $release.version){
+        try{Set-Content -LiteralPath (Join-Path $after.Assets 'update-notice.txt') -Value "$prior $($release.version)" -Encoding ASCII}catch{}
+    }
+    Step 100
+    [Console]::WriteLine('BVRESULT OK')
+    exit 0
+}catch{
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}finally{
+    if($locked){$mutex.ReleaseMutex()};$mutex.Dispose()
+}

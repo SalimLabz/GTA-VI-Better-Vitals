@@ -33,7 +33,6 @@ try{
     if(@(Get-Process -Name $gameName -ErrorAction SilentlyContinue).Count){throw 'Another game instance is running'}
     $info=Inspect $Mods
     if(!$info.Owned -or $info.Conflict -or $info.Legacy.Count -or [version]$info.Version -ne $installed){throw 'Installation changed during download'}
-    if((Get-Content -LiteralPath (Join-Path $info.Assets 'settings.ini') -ErrorAction SilentlyContinue) -match '^\s*auto_update\s*=\s*0\s*$'){throw 'Updates disabled'}
     # Wait for the independent renderer and other temporary file handles.
     # Retry a transaction only if complete rollback is verified.
     Apply-AutoInstall $info $source $verified $gameName {param($message) Log $message}

@@ -1,4 +1,4 @@
-// Better Vitals 2.2.16. Independent, click-through Windows HUD.
+// Better Vitals 2.1.0. Independent, click-through Windows HUD.
 // Only reads pixels of the foreground game and our own named shared mailbox.
 // No injection, no game writes, no hooks, no saved captures, no network.
 using System;
@@ -206,7 +206,7 @@ internal static class RadarRenderer {
  }
  [STAThread] static int Main(string[] args){
   try{if(args.Length>0&&args[0]=="--selftest")return SelfTest(args.Length>1?args[1]:null);
-   if(args.Length!=4)return 1;int pid=int.Parse(args[0]);bool external=args[3]=="1";SetProcessDPIAware();try{File.WriteAllText(Path.Combine(args[2],"renderer.log"),"Better Vitals 2.2.16"+Environment.NewLine);}catch{}
+   if(args.Length!=4)return 1;int pid=int.Parse(args[0]);bool external=args[3]=="1";SetProcessDPIAware();try{File.WriteAllText(Path.Combine(args[2],"renderer.log"),"Better Vitals 2.1.0"+Environment.NewLine);}catch{}
    using(Process parent=Process.GetProcessById(pid))using(Mail mail=new Mail(args[1])){IntPtr screen=GetDC(IntPtr.Zero);if(screen==IntPtr.Zero)return 1;
     Layer layer=null;Surface output=null;Bitmap[] art=null;bool ready=false,shown=false;
     try{using(Surface radar=new Surface(screen,RW,RH))using(Surface top=new Surface(screen,TW,TH)){
