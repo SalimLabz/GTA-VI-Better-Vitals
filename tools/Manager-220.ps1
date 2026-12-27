@@ -255,6 +255,92 @@ function Park-Old($Info,$Backup,$Journal){
     }
     foreach($p in $Info.Legacy){Move-Owned $p $Backup ('lua-'+(Split-Path -Leaf $p)) $Journal}
 }
+# Auto-update only: the runner may have exited a little before its renderer,
+# or Windows may still hold an image/file handle. Never kill a process.
+function Test-SharingViolation($ErrorRecord){
+    $ex=$ErrorRecord.Exception
+    while($ex){
+        if($ex -is [IO.IOException] -and (($ex.HResult -band 65535) -in @(32,33))){return $true}
+        $ex=$ex.InnerException
+    }
+    return $false
+}
+function Assert-GameExited([string]$GameName){
+    if($GameName -and @(Get-Process -Name $GameName -ErrorAction SilentlyContinue).Count){
+        throw 'Game runner restarted or another instance is still running; update cancelled.'
+    }
+}
+function Get-UpdateBlocker($Info){
+    foreach($p in @(Get-Process -Name 'radar_renderer','radar_reader' -ErrorAction SilentlyContinue)){
+        $path=$null
+        try{$path=$p.Path}catch{}
+        if($path -and ($path -ieq (Join-Path $Info.Assets 'radar_renderer.exe') -or $path -ieq (Join-Path $Info.Assets 'radar_reader.exe'))){
+            return "HUD helper still running: $($p.ProcessName)"
+        }
+    }
+    $files=@($Info.Asi)+@(Get-ChildItem -LiteralPath $Info.Assets -Recurse -File -Force | ForEach-Object {$_.FullName})
+    foreach($path in $files){
+        try{
+            $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+            $stream.Dispose()
+        }catch{
+            if(Test-SharingViolation $_){return "File still in use: $(Split-Path -Leaf $path)"}
+            throw
+        }
+    }
+    return $null
+}
+function Wait-UpdateReady($Info,[string]$GameName,[int]$TimeoutSeconds=60,[int]$PollMilliseconds=500,[scriptblock]$Report={}){
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $previous=''
+    $clear=0
+    do{
+        Assert-GameExited $GameName
+        $blocked=Get-UpdateBlocker $Info
+        if($blocked){
+            if($blocked -ne $previous){& $Report $blocked;$previous=$blocked}
+            $clear=0
+        }else{
+            # Two consecutive unlocked observations reduce the shutdown race.
+            $clear++
+            if($clear -ge 2){return}
+        }
+        Start-Sleep -Milliseconds $PollMilliseconds
+    }while($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+    throw "Files did not become available within $TimeoutSeconds seconds; no replacement was attempted."
+}
+function Get-UpdateFingerprint($Info){
+    # Hash the complete old installation, including settings and calibration.
+    # This is used to prove rollback before a second transaction.
+    $files=@($Info.Asi)+@(Get-ChildItem -LiteralPath $Info.Assets -Recurse -File -Force | ForEach-Object {$_.FullName})
+    return (@($files | Sort-Object | ForEach-Object {"$_="+(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash}) -join [Environment]::NewLine)
+}
+function Apply-AutoInstall($Info,[string]$Source,$Release,[string]$GameName,[scriptblock]$Report={}){
+    Wait-UpdateReady $Info $GameName -Report $Report
+    $before=Get-UpdateFingerprint $Info
+    $oldVersion=$Info.Version
+    for($attempt=1;$attempt -le 3;$attempt++){
+        Assert-GameExited $GameName
+        $current=Inspect $Info.Dir
+        if(!$current.Owned -or $current.Conflict -or $current.Legacy.Count -or $current.Version -ne $oldVersion){throw 'Installation changed; update cancelled.'}
+        if((Get-Content -LiteralPath (Join-Path $current.Assets 'settings.ini') -ErrorAction SilentlyContinue) -match '^\s*auto_update\s*=\s*0\s*$'){throw 'Updates disabled'}
+        try{
+            Apply-Install $current $Source $Release (Get-Heartbeat $current)
+            return
+        }catch{
+            if(!(Test-SharingViolation $_) -or $attempt -ge 3){throw}
+            & $Report "File lock during install; checking rollback before retry $($attempt+1)/3."
+            # A failed rollback is NOT a reason to retry. Wait, inspect and
+            # require byte-for-byte agreement with the old owned installation.
+            $restored=Inspect $Info.Dir
+            if(!$restored.Owned -or $restored.Conflict -or $restored.Version -ne $oldVersion -or !(Test-Path -LiteralPath $restored.Asi -PathType Leaf)){
+                throw 'Rollback could not be verified; previous backup retained. Manual recovery required.'
+            }
+            Wait-UpdateReady $restored $GameName -Report $Report
+            if((Get-UpdateFingerprint $restored) -cne $before){throw 'Rollback fingerprint mismatch; no retry attempted. Previous backup retained.'}
+        }
+    }
+}
 function Apply-Install($Info,[string]$Source,$Release,[bool]$Heartbeat){
     $backup=New-Backup $Info.Dir
     $journal=New-Object 'System.Collections.Generic.List[object]'
