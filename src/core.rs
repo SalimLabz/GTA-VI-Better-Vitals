@@ -2,86 +2,85 @@
 #[derive(Clone,Copy,Debug,Default)]
 pub struct Gauge {
     pub fill:f32, pub split:f32, pub known:bool, pub ratio:f32,
-    base:f32, peak:f32, native_boost:bool, visual_cap:f32, last:f32,
-    plateau:Option<u64>, visual_full:Option<u64>, alert:Option<u64>, pending:bool,
-    anchor:f32, direction:i8, icon_start:u64, icon_last:u64,
+    base:f32, peak:f32, last:f32, last_at:u64, plateau:Option<u64>, refilling:bool,
+    alert:Option<u64>, anchor:f32, direction:i8, icon_start:u64, icon_last:u64,
 }
 impl Gauge {
     pub fn update(&mut self, value:Option<f32>, max:Option<f32>, base:f32, now:u64) {
-        let Some(v)=value.filter(|v|v.is_finite()&&*v>=0.) else {self.known=false; self.fill=0.; self.split=1.;return};
+        let Some(v)=value.filter(|v|v.is_finite()&&*v>=0.) else {self.known=false;return};
         if !base.is_finite()||base<=0. {self.known=false;return}
-        let initial=!self.known||self.base!=base;
-        if initial {*self=Self{known:true,base,peak:base,visual_cap:base,last:v,anchor:v,split:1.,fill:(v/base).min(1.),..Self::default()};}
+        let initial=self.base!=base;
+        if initial {*self=Self{base,peak:base,last:v,anchor:v,split:1.,..Self::default()};}
+        let recovered=!self.known;
+        self.known=true;
         let eps=(base*0.0001).max(0.001);
         let old_peak=self.peak;
-        if let Some(m)=max.filter(|m|m.is_finite()&&*m>base+eps) {
-            self.peak=m.max(v);self.native_boost=true;self.plateau=None;
-        } else if max.is_some() && self.native_boost {
-            self.peak=base.max(v);self.native_boost=false;self.plateau=None;
-        } else {
+        if let Some(m)=max.filter(|m|m.is_finite()&&*m>0.&&v<=*m+0.01) {
+            // Health/stamina: the native limit remains authoritative during
+            // depletion, recovery and bonus expiry. No remembered visual fill.
+            self.peak=m;
+            self.plateau=None;self.refilling=false;
+        }else{
+            // Focus: no verified maximum native. Retain the observed boost
+            // peak when depleted; a lower current amount is NOT a lower cap.
             self.peak=self.peak.max(base).max(v);
-            if self.peak>base+eps&&(v-base).abs()<=eps {
-                if now-*self.plateau.get_or_insert(now)>=10_000 {self.peak=base;self.plateau=None;}
-            } else {self.plateau=None;}
+            if recovered||now.saturating_sub(self.last_at)>1500||v>base+eps||v<self.last-eps {
+                self.plateau=None;self.refilling=false;
+            }else if v>self.last+eps && self.last<base-eps {
+                self.refilling=true;self.plateau=None;
+            }
+            // Conservative inferred expiry: a completed upward refill that
+            // remains at the regular maximum, never merely crossing it while
+            // draining. This is not a verified native expiry signal.
+            if self.peak>base+eps&&self.refilling&&(v-base).abs()<=eps {
+                if now.saturating_sub(*self.plateau.get_or_insert(now))>=15_000 {
+                    self.peak=base;self.plateau=None;self.refilling=false;
+                }
+            }else{self.plateau=None;}
         }
-        if self.peak<old_peak-base*0.001 {self.pending=false;}
-        if !initial&&self.peak>old_peak+base*0.001 {self.pending=true;}
-        if v>base {
-            if initial||self.last<=base {self.visual_cap=v;} else {self.visual_cap=self.visual_cap.max(v);}
-            self.fill=v/self.visual_cap;self.split=base/self.visual_cap;self.visual_full=None;
-            if self.pending {self.alert=Some(now);self.pending=false;}
-        } else {
-            self.split=1.;self.alert=None;
-            if initial {self.fill=v/base;}
-            else if v<self.last {self.fill*=v/self.last;}
-            else if v>self.last {self.fill+=(1.-self.fill)*(v-self.last)/(base-self.last);}
-            if v==base {
-                if now-*self.visual_full.get_or_insert(now)>=10_000&&self.peak<=base+eps {self.fill=1.;}
-            } else {self.visual_full=None;}
-        }
-        self.fill=self.fill.clamp(0.,1.);self.ratio=(v/base).clamp(0.,1.);
+        let cap=self.peak.max(eps);
+        self.fill=(v/cap).clamp(0.,1.);self.ratio=self.fill;
+        self.split=(base/cap).clamp(0.,1.);
+        if !initial&&!recovered&&self.peak>old_peak+eps&&self.split<1. {self.alert=Some(now);}
+        if self.split>=1.||v<=base {self.alert=None;}
+        if recovered{self.anchor=v;self.direction=0;}
         let delta=v-self.anchor;
         if delta.abs()>=(base*0.0015).max(0.0001) {
             let d=if delta<0. {-1}else{1};
             if self.direction!=d||now.saturating_sub(self.icon_last)>=750 {self.icon_start=now;}
             self.direction=d;self.icon_last=now;self.anchor=v;
         }
-        self.last=v;
+        self.last=v;self.last_at=now;
     }
-    // When the engine reports a normal current cap (no bonus above the learned
-    // baseline), discard stale visual history. Retain the bonus animation if
-    // the cap actually exceeds that baseline. Focus has no known maximum.
-    pub fn sync_known_normal(&mut self,value:Option<f32>,cap:Option<f32>,base:f32){
-        let Some((v,m))=value.zip(cap) else{return};
-        if !self.known||!v.is_finite()||v<0.||!m.is_finite()||m<=0.||m>base+0.01{return}
-        self.fill=(v/m).clamp(0.,1.);self.ratio=self.fill;self.split=1.;
-        self.peak=m;self.visual_cap=m;self.native_boost=false;self.pending=false;self.plateau=None;self.visual_full=None;self.alert=None;
-    }
-    // Current native capacity is authoritative, even during a boost. The
-    // permanent baseline determines the bonus boundary, not the denominator.
-    // No remembered peak or prior fill can change the fraction.
-    pub fn sync_native_cap(&mut self,value:Option<f32>,cap:Option<f32>,base:f32){
-        let Some((v,m))=value.zip(cap) else{return};
-        if !self.known||!v.is_finite()||v<0.||!m.is_finite()||m<=0.||!base.is_finite()||base<=0.||v>m+0.01{return}
-        self.fill=(v/m).clamp(0.,1.);self.ratio=self.fill;
-        self.split=(base/m).clamp(0.,1.);
-        self.peak=m;self.visual_cap=m;self.native_boost=m>base+0.01;
-        self.plateau=None;self.visual_full=None;
-        if !self.native_boost {self.pending=false;self.alert=None;}
-    }
-    // Focus has no verified capacity getter. Use the calibrated normal
-    // capacity directly, not the result of earlier overcharge animations.
-    pub fn sync_focus(&mut self,value:Option<f32>,base:f32){
-        let Some(v)=value.filter(|v|v.is_finite()&&*v>=0.) else{return};
-        if !self.known||!base.is_finite()||base<=0.{return}
-        self.ratio=(v/base).clamp(0.,1.);
-        if v<=base {self.fill=self.ratio;self.split=1.;self.visual_cap=base;}
-    }
-    pub fn bonus(&self,now:u64)->f32 {self.alert.map(|t| pulse(now-t,900)*0.88*((2700u64.saturating_sub(now-t)) as f32/600.).min(1.)).unwrap_or(0.)}
+    pub fn bonus(&self,now:u64)->f32 {self.alert.map(|t| pulse(now.saturating_sub(t),900)*0.88*((2700u64.saturating_sub(now.saturating_sub(t))) as f32/600.).min(1.)).unwrap_or(0.)}
     pub fn icon(&self,now:u64)->(i8,f32) {
         let r=750u64.saturating_sub(now.saturating_sub(self.icon_last));
-        (self.direction,if self.direction==0||r==0 {0.}else{pulse(now-self.icon_start,550)*0.88*(r as f32/250.).min(1.)})
+        (self.direction,if !self.known||self.direction==0||r==0 {0.}else{pulse(now.saturating_sub(self.icon_start),550)*0.88*(r as f32/250.).min(1.)})
     }
+    pub fn icon_for(&self,now:u64,health:bool)->(i8,f32) {
+        let (dir,alpha)=self.icon(now);
+        // Keep health damage feedback, but do not warn on ordinary stamina
+        // or focus use while a substantial reserve remains.
+        (dir,if dir<0&&!health&&self.ratio>0.2 {0.}else{alpha})
+    }
+}
+/// Persistent attribute rank establishes progression; a stable larger native
+/// maximum alone is insufficient to classify a bonus as a permanent upgrade.
+pub fn observe_native_base(base:&mut f32, remembered:&mut Option<i32>,
+                           cap:Option<f32>, rank:Option<i32>, blocked:bool)->bool {
+    let Some(m)=cap.filter(|v|v.is_finite()&&*v>0.&&*v<10000.) else{return false};
+    let rank=rank.filter(|r|(0..=100).contains(r));
+    let before=(*base,*remembered);
+    if !blocked {
+        if *base<=0.||m<*base-0.01 { *base=m; }
+        if let Some(r)=rank {
+            // First rank observation anchors an existing baseline without
+            // absorbing an already-active temporary bonus.
+            if remembered.is_some_and(|old|old!=r) {*base=m;}
+            *remembered=Some(r);
+        }
+    }
+    before!=(*base,*remembered)
 }
 pub fn pulse(ms:u64,period:u64)->f32 {0.5+0.5*((ms%period)as f32*std::f32::consts::TAU/period as f32).cos()}
 #[derive(Default)]
@@ -90,7 +89,7 @@ impl Damage {
     pub fn step(&mut self,g:&Gauge,dt:u64,now:u64) {
         if !g.known { *self=Self::default(); return; }
         let v=g.fill;
-        if !self.ready||(g.split!=self.split&&g.split<1.) {
+        if !self.ready||(g.split-self.split).abs()>0.0001 {
             *self=Self{visual:v,ghost:v,target:v,split:g.split,ready:true,hold:0};return;
         }
         if v<self.target-0.00001 {
@@ -383,8 +382,8 @@ pub fn component_visible(vis:u32,mask:u16,state:u8)->bool {
     #[test] fn no_infinite_hide_on_unknown(){let mut l=Latch::default();l.step(Some(true),10,650,5000);l.step(None,4999,650,5000);assert!(l.active);l.step(None,5010,650,5000);assert!(!l.active);}
     #[test] fn repeated_flip_and_reveal(){let mut l=Latch::default();let mut r=Reveal::default();for t in (0..4000).step_by(100){l.step(Some(t%800<400),t,850,5000);assert_eq!(r.step(l.active,false,false,t),0.);}l.step(Some(false),4000,850,5000);l.step(Some(false),4850,850,5000);assert_eq!(r.step(l.active,false,false,4850),0.);assert_eq!(r.step(false,false,false,5100),0.);assert_eq!(r.step(false,false,false,5260),1.);}
     #[test] fn many_boost_samples_never_nan(){let mut g=Gauge::default();for i in 0..10000 {let v=(i%241)as f32/2.;g.update(Some(v),Some(120.),100.,i*50);assert!((0. ..=1.).contains(&g.fill));assert!((0. ..=1.).contains(&g.split));}}
-    #[test] fn boost_drain_monotonic() {let mut g=Gauge::default();let mut last=1.;for (i,v) in [120.,115.,100.,99.,80.,30.,0.].into_iter().enumerate(){g.update(Some(v),Some(120.),100.,i as u64*50);assert!(g.fill<=last+0.0001);last=g.fill;if v<=100.{assert_eq!(g.split,1.);}}}
-    #[test] fn refill_normal_first(){let mut g=Gauge::default();for v in [120.,80.,20.,40.,80.,100.] {g.update(Some(v),Some(120.),100.,0);} assert_eq!(g.fill,1.);assert_eq!(g.split,1.);g.update(Some(110.),Some(120.),100.,50);assert!(g.split<1.);assert_eq!(g.fill,1.);}
+    #[test] fn boost_drain_monotonic() {let mut g=Gauge::default();for (i,v) in [120.,115.,100.,99.,80.,30.,0.].into_iter().enumerate(){g.update(Some(v),Some(120.),100.,i as u64*50);assert!((g.fill-v/120.).abs()<0.0001);assert!((g.split-100./120.).abs()<0.0001);}}
+    #[test] fn refill_normal_first(){let mut g=Gauge::default();for v in [120.,80.,20.,40.,80.,100.,110.,120.] {g.update(Some(v),Some(120.),100.,0);assert!((g.fill-v/120.).abs()<0.0001);assert!((g.split-100./120.).abs()<0.0001);}}
     #[test] fn new_bonus_only(){let mut g=Gauge::default();g.update(Some(100.),Some(100.),100.,0);g.update(Some(120.),Some(120.),100.,50);assert!(g.bonus(50)>0.8);g.update(Some(80.),Some(120.),100.,500);g.update(Some(120.),Some(120.),100.,1000);assert_eq!(g.bonus(1000),0.);}
     #[test] fn delayed_damage(){let mut g=Gauge::default();let mut d=Damage::default();g.update(Some(100.),Some(100.),100.,0);d.step(&g,0,0);g.update(Some(60.),Some(100.),100.,50);d.step(&g,50,50);assert!(d.visual>0.6&&d.visual<1.&&d.ghost==1.);for t in (100..2000).step_by(50){d.step(&g,50,t);} assert!((d.visual-0.6).abs()<0.003);}
     #[test] fn menu_wheel_priority_and_fade(){let mut r=Reveal::default();assert_eq!(r.step(true,true,true,0),0.);assert_eq!(r.step(false,true,true,100),1.);assert_eq!(r.step(false,true,true,349),1.);assert_eq!(r.step(false,true,true,350),1.);assert_eq!(r.step(false,true,true,430),1.);assert_eq!(r.step(false,true,true,510),1.);assert_eq!(r.step(true,false,true,520),0.);}
@@ -448,11 +447,6 @@ pub fn hud_visibility(blocking:bool,generic:bool,inspection:bool,wheel:bool)->(b
 
 }
 
-#[cfg(test)] mod native_cap_sync_tests{use super::*;
- #[test]fn normal_cap_resyncs_after_buff(){let mut g=Gauge::default();g.update(Some(150.),Some(150.),100.,0);g.update(Some(100.),Some(100.),100.,100);g.sync_known_normal(Some(100.),Some(100.),100.);assert_eq!(g.fill,1.);assert_eq!(g.split,1.);g.update(Some(40.),Some(80.),100.,200);g.sync_known_normal(Some(40.),Some(80.),100.);assert_eq!(g.fill,0.5);}
- #[test]fn bonus_and_missing_cap_not_overridden(){let mut g=Gauge::default();g.update(Some(80.),Some(150.),100.,0);let before=g.fill;g.sync_known_normal(Some(80.),Some(150.),100.);assert_eq!(g.fill,before);g.sync_known_normal(Some(80.),None,100.);assert_eq!(g.fill,before);}
-}
-
 #[cfg(test)]mod tracked_tests{use super::*;#[test]fn visual_visibility_has_no_extra_delay(){let mut r=Reveal::default();assert_eq!(r.tracked(false),0.);assert_eq!(r.tracked(true),1.);assert_eq!(r.step(false,false,false,200),1.);}}
 
 /// Separate estimated Focus capacity from the charge. Manual confirmation
@@ -491,13 +485,14 @@ impl FocusCapacity {
   let mut g=Gauge::default();
   for (i,(v,m,b)) in [(80.,100.,100.),(80.,150.,100.),(130.,150.,100.),(80.,150.,100.),(80.,100.,100.),(80.,120.,100.),(120.,120.,120.)].into_iter().enumerate(){
    g.update(Some(v),Some(m),b,i as u64*100);
-   g.sync_native_cap(Some(v),Some(m),b);approx(g.fill,v/m);approx(g.split,b/m);
+   approx(g.fill,v/m);approx(g.split,(b/m).min(1.));
   }
  }
- #[test] fn focus_has_no_history_after_overcharge(){
-  let mut g=Gauge::default();for (i,v) in [11.,20.,17.,11.,5.5,2.2,11.].into_iter().enumerate(){
-   g.update(Some(v),None,11.,i as u64*100);g.sync_focus(Some(v),11.);
-   if v<=11.{approx(g.fill,v/11.);approx(g.split,1.);}
+ #[test] fn focus_keeps_bonus_boundary_during_drain_and_refill(){
+  let mut g=Gauge::default();
+  for (i,v) in [11.,20.,17.,11.,5.5,2.2,11.,17.,20.].into_iter().enumerate(){
+   g.update(Some(v),None,11.,i as u64*100);
+   let cap=if i==0{11.}else{20.};approx(g.fill,v/cap);approx(g.split,11./cap);
   }
  }
  fn refill(p:&mut FocusCapacity,b:&mut f32,start:u64,from:f32,to:f32)->bool{
@@ -554,7 +549,7 @@ impl RankedFocus {
     #[test] fn both_upgrades_and_downgrades_ignore_stale_base(){
         let mut g=Gauge::default();let mut r=RankedFocus::default();
         for (i,(rank,raw,want)) in [(50,10.,1.),(75,7.5,0.5),(75,15.,1.),(100,20.,1.),(25,2.5,0.5),(25,5.,1.)].into_iter().enumerate(){
-            r.observe(Some(rank));let b=r.capacity().unwrap();g.update(Some(raw),None,b,i as u64*300);g.sync_focus(Some(raw),b);
+            r.observe(Some(rank));let b=r.capacity().unwrap();g.update(Some(raw),None,b,i as u64*300);
             assert!((g.fill-want).abs()<0.0001);
         }
     }
@@ -567,7 +562,57 @@ impl RankedFocus {
     }
     #[test] fn ranked_base_preserves_overcharge_then_recovers(){
         let mut g=Gauge::default();let b=rank_focus_capacity(Some(50)).unwrap();
-        g.update(Some(15.),None,b,0);g.sync_focus(Some(15.),b);assert!((g.split-2./3.).abs()<0.0001);
-        g.update(Some(5.),None,b,300);g.sync_focus(Some(5.),b);assert_eq!(g.fill,0.5);assert_eq!(g.split,1.);
+        g.update(Some(15.),None,b,0);assert!((g.split-2./3.).abs()<0.0001);
+        g.update(Some(5.),None,b,300);assert!((g.fill-1./3.).abs()<0.0001);assert!((g.split-2./3.).abs()<0.0001);
     }
+}
+
+#[cfg(test)] mod regression_2212 {
+ use super::*;
+ fn eq(a:f32,b:f32){assert!((a-b).abs()<0.0001,"{a} != {b}");}
+ #[test] fn three_independent_bonus_cycles(){
+   let mut g=[Gauge::default();3];
+   let base=[100.,80.,10.];let boosted=[150.,120.,15.];
+   for i in 0..3{g[i].update(Some(base[i]),if i<2{Some(base[i])}else{None},base[i],0);}
+   for i in 0..3{g[i].update(Some(boosted[i]),if i<2{Some(boosted[i])}else{None},base[i],100);eq(g[i].fill,1.);eq(g[i].split,2./3.);}
+   for i in 0..3{g[i].update(Some(base[i]*0.5),if i<2{Some(boosted[i])}else{None},base[i],70_000);eq(g[i].fill,1./3.);eq(g[i].split,2./3.);}
+   g[0].update(Some(50.),Some(100.),100.,70_100);eq(g[0].fill,0.5);eq(g[0].split,1.);eq(g[1].split,2./3.);eq(g[2].split,2./3.);
+ }
+ #[test] fn rank_stable_never_absorbs_long_bonus(){
+   let mut base=100.;let mut rank=Some(50);
+   for _ in 0..2000{assert!(!observe_native_base(&mut base,&mut rank,Some(150.),Some(50),false));}
+   eq(base,100.);
+   assert!(observe_native_base(&mut base,&mut rank,Some(120.),Some(75),false));eq(base,120.);
+   assert!(observe_native_base(&mut base,&mut rank,Some(90.),Some(25),false));eq(base,90.);
+ }
+ #[test] fn rank_missing_or_initial_does_not_absorb_bonus(){
+   let mut b=100.;let mut r=None;
+   assert!(!observe_native_base(&mut b,&mut r,Some(150.),None,false));
+   assert!(observe_native_base(&mut b,&mut r,Some(150.),Some(50),false));eq(b,100.);
+   assert!(!observe_native_base(&mut b,&mut r,Some(180.),Some(75),true));eq(b,100.);assert_eq!(r,Some(50));
+ }
+ #[test] fn focus_expiry_only_after_upward_normal_refill(){
+   let mut g=Gauge::default();g.update(Some(15.),None,10.,0);
+   g.update(Some(10.),None,10.,100);g.update(Some(10.),None,10.,30_000);eq(g.split,2./3.);
+   g.update(Some(5.),None,10.,31_000);g.update(Some(9.),None,10.,32_000);g.update(Some(10.),None,10.,33_000);
+   for t in (34_000..48_000).step_by(1000){g.update(Some(10.),None,10.,t);eq(g.split,2./3.);}
+   g.update(Some(10.),None,10.,47_999);eq(g.split,2./3.);
+   g.update(Some(10.),None,10.,48_000);eq(g.split,1.);eq(g.fill,1.);
+ }
+ #[test] fn loss_icon_only_warns_low_stamina_and_focus(){
+   let mut g=Gauge::default();g.update(Some(100.),Some(100.),100.,0);g.update(Some(80.),Some(100.),100.,50);
+   eq(g.icon_for(50,false).1,0.);assert!(g.icon_for(50,true).1>0.);
+   g.update(Some(15.),Some(100.),100.,100);assert!(g.icon_for(100,false).1>0.);
+ }
+ #[test] fn data_gap_keeps_focus_peak_but_rank_change_reanchors(){
+   let mut g=Gauge::default();g.update(Some(15.),None,10.,0);g.update(None,None,10.,100);
+   g.update(Some(5.),None,10.,200);eq(g.fill,1./3.);eq(g.split,2./3.);
+   g.update(Some(7.5),None,15.,300);eq(g.fill,0.5);eq(g.split,1.);
+ }
+ #[test] fn cap_expiry_changes_scale_without_damage_trail(){
+   let mut g=Gauge::default();let mut d=Damage::default();
+   g.update(Some(100.),Some(150.),100.,0);d.step(&g,0,0);
+   g.update(Some(100.),Some(100.),100.,100);d.step(&g,100,100);
+   eq(d.visual,1.);eq(d.ghost,1.);
+ }
 }

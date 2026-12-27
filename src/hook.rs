@@ -110,7 +110,7 @@ impl Art{
    let icon=if icon_gold{gold}else{normal};
    self.draw(a,icon,cx,icon_y,19.,19.,alpha*if g[i].known{1.}else{0.42});
    if let Some(p)=warning{self.draw(a,2,cx,icon_y,19.,19.,hud_alpha*p);}
-   else{let (dir,f)=g[i].icon(now);self.draw(a,if dir<0{normal+5}else if icon_gold{gold+5}else{normal+6},cx,icon_y,19.,19.,if dir<0{hud_alpha*f}else{alpha*f});}
+   else{let (dir,f)=g[i].icon_for(now,i==0);self.draw(a,if dir<0{normal+5}else if icon_gold{gold+5}else{normal+6},cx,icon_y,19.,19.,if dir<0{hud_alpha*f}else{alpha*f});}
   }
   // 6px outlined armor strip with a dedicated gap and fixed radius ends.
   // Alpha controls the small vertical reservation; no radar coordinate is changed.
@@ -166,11 +166,11 @@ impl Context{
  }
 }
 // Observed maximum changes require continuous, boost-free evidence before promotion.
-#[derive(Clone,Copy,Default)]struct Baseline{model:u64,health:f32,stamina:f32,focus:f32,focus_confirmed:bool}
-struct Cal{rows:[Baseline;8],legacy:[Baseline;8],dir:PathBuf,dirty:bool,last_save:u64,learn:[LearnMax;3],refill:FocusCapacity,last:[f32;3],blocked_until:u64}
+#[derive(Clone,Copy,Default)]struct Baseline{model:u64,health:f32,stamina:f32,focus:f32,focus_confirmed:bool,ranks:[Option<i32>;2]}
+struct Cal{rows:[Baseline;8],legacy:[Baseline;8],dir:PathBuf,dirty:bool,last_save:u64,refill:FocusCapacity,last:[f32;3],blocked_until:u64}
 fn calibration_rows(path:&std::path::Path)->[Baseline;8]{
  let mut rows=[Baseline::default();8];
- if let Ok(text)=std::fs::read_to_string(path){for (i,l) in text.lines().take(8).enumerate(){let v:Vec<_>=l.split_whitespace().collect();if v.len()==4||v.len()==5{if let (Ok(model),Ok(h),Ok(st),Ok(f))=(v[0].parse::<u64>(),v[1].parse::<f32>(),v[2].parse::<f32>(),v[3].parse::<f32>()){if model!=0&&[h,st,f].iter().all(|v|v.is_finite()&&*v>=0.&&*v<=10000.){rows[i]=Baseline{model,health:h,stamina:st,focus:f,focus_confirmed:v.get(4)==Some(&"1")};}}}}}rows
+ if let Ok(text)=std::fs::read_to_string(path){for (i,l) in text.lines().take(8).enumerate(){let v:Vec<_>=l.split_whitespace().collect();if matches!(v.len(),4|5|7){if let (Ok(model),Ok(h),Ok(st),Ok(f))=(v[0].parse::<u64>(),v[1].parse::<f32>(),v[2].parse::<f32>(),v[3].parse::<f32>()){if model!=0&&[h,st,f].iter().all(|v|v.is_finite()&&*v>=0.&&*v<=10000.){rows[i]=Baseline{model,health:h,stamina:st,focus:f,focus_confirmed:v.get(4)==Some(&"1"),ranks:[v.get(5),v.get(6)].map(|x|x.and_then(|t|t.parse::<i32>().ok()).filter(|r|(0..=100).contains(r)))};}}}}}rows
 }
 // 2.2.9's installed updater preserves older files but did not yet know
 // calibration-v229.txt. On a direct 2.2.9 upgrade, recover the newest
@@ -188,29 +188,29 @@ fn recover_229(dir:&std::path::Path)->Option<PathBuf>{
 impl Cal{
  fn new(dir:PathBuf)->Self{
   let legacy=calibration_rows(&dir.join("calibration.txt"));
-  let fresh=!dir.join("calibration-v229.txt").is_file();
+  let fresh=!dir.join("calibration-v2212.txt").is_file();let old229=dir.join("calibration-v229.txt").is_file();
   let old221=dir.join("calibration-v221.txt").is_file();
-  let recovered=if fresh{recover_229(&dir)}else{None};
-  let source=recovered.clone().unwrap_or_else(||dir.join(if !fresh{"calibration-v229.txt"}else if old221{"calibration-v221.txt"}else{"calibration-v22.txt"}));
+  let recovered=if fresh&&!old229{recover_229(&dir)}else{None};
+  let source=recovered.clone().unwrap_or_else(||dir.join(if !fresh{"calibration-v2212.txt"}else if old229{"calibration-v229.txt"}else if old221{"calibration-v221.txt"}else{"calibration-v22.txt"}));
   let mut rows=calibration_rows(&source);
-  if fresh&&!old221&&recovered.is_none(){for row in rows.iter_mut().filter(|r|r.model!=0&&((r.focus-10.).abs()<0.01||r.focus==0.)){if let Some(old)=legacy.iter().find(|r|r.model==row.model&&r.focus>0.&&(r.focus-10.).abs()>0.01){row.focus=old.focus;}}}
-  Self{rows,legacy,dir,dirty:fresh,last_save:0,learn:[LearnMax::default();3],refill:FocusCapacity::default(),last:[0.,0.,10.],blocked_until:0}
+  if fresh&&!old229&&!old221&&recovered.is_none(){for row in rows.iter_mut().filter(|r|r.model!=0&&((r.focus-10.).abs()<0.01||r.focus==0.)){if let Some(old)=legacy.iter().find(|r|r.model==row.model&&r.focus>0.&&(r.focus-10.).abs()>0.01){row.focus=old.focus;}}}
+  Self{rows,legacy,dir,dirty:fresh,last_save:0,refill:FocusCapacity::default(),last:[0.,0.,10.],blocked_until:0}
  }
- fn reset_focus(&mut self){self.learn=[LearnMax::default();3];self.refill=FocusCapacity::default();self.last=[0.,0.,10.];self.blocked_until=0;}
- fn bases(&mut self,model:u64,max:[Option<f32>;2],focus:Option<f32>,boost:bool,confirm:bool,now:u64)->[f32;3]{
+ fn reset_focus(&mut self){self.refill=FocusCapacity::default();self.last=[0.,0.,10.];self.blocked_until=0;}
+ fn bases(&mut self,model:u64,max:[Option<f32>;2],focus:Option<f32>,boost:bool,confirm:bool,now:u64,ranks:[Option<i32>;2],focus_boost:bool)->[f32;3]{
   let i=self.rows.iter().position(|v|v.model==model).or_else(||self.rows.iter().position(|v|v.model==0)).unwrap_or(0);let r=&mut self.rows[i];
   if r.model!=model{let prior=self.legacy.iter().find(|v|v.model==model&&v.focus>0.).map(|v|v.focus).unwrap_or(10.);*r=Baseline{model,focus:prior,..Baseline::default()};self.dirty=true;}
   if boost{self.blocked_until=now+15_000;}
   let blocked=boost||now<self.blocked_until;
-  for (j,(base,m)) in [(&mut r.health,max[0]),(&mut r.stamina,max[1])].into_iter().enumerate(){if self.learn[j].observe(base,m,blocked,now,false){self.dirty=true;}}
+  for (j,(base,m)) in [(&mut r.health,max[0]),(&mut r.stamina,max[1])].into_iter().enumerate(){if observe_native_base(base,&mut r.ranks[j],m,ranks[j],blocked){self.dirty=true;}}
   if r.focus<=0.{r.focus=10.;}
   // No static upward learning for Focus: a long boost is not progression.
-  if self.refill.observe(&mut r.focus,focus,blocked,confirm,now){
+  if self.refill.observe(&mut r.focus,focus,blocked||(focus_boost&&!confirm),confirm,now){
    self.dirty=true;r.focus_confirmed=confirm;
   }
   self.last=[r.health,r.stamina,r.focus];self.last
  }
- fn save(&mut self,now:u64){if self.dirty&&now-self.last_save>=5000{self.last_save=now;let t=self.rows.iter().filter(|v|v.model!=0).map(|r|format!("{} {} {} {} {}\n",r.model,r.health,r.stamina,r.focus,r.focus_confirmed as u8)).collect::<String>();if std::fs::write(self.dir.join("calibration-v229.txt"),t).is_ok(){self.dirty=false;}}}
+ fn save(&mut self,now:u64){if self.dirty&&now-self.last_save>=5000{self.last_save=now;let t=self.rows.iter().filter(|v|v.model!=0).map(|r|format!("{} {} {} {} {} {} {}\n",r.model,r.health,r.stamina,r.focus,r.focus_confirmed as u8,r.ranks[0].unwrap_or(-1),r.ranks[1].unwrap_or(-1))).collect::<String>();if std::fs::write(self.dir.join("calibration-v2212.txt"),t).is_ok(){self.dirty=false;}}}
 }
 #[derive(Default)]
 struct ArmorProbe {
@@ -331,7 +331,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.11 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.12 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -339,15 +339,16 @@ extern "C" fn run(){
  a.message(&format!("Better Vitals Armor: native availability total_and_max={}",armor_supported));
  a.message(&format!("Better Vitals Adrenaline: native availability {:?}",adrenaline_supported));
  let diag=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="radar_diagnostic=0")).unwrap_or(true);let mut previous_ui=None;let mut diag_count=0;let mut diag_next=0;let mut focus_diag=None;
- let mut ranked=RankedFocus::default();let mut next_rank=0;
+ let mut ranked=RankedFocus::default();let mut next_rank=0;let mut native_ranks=[None;2];let mut next_native_rank=0;
  let mut rank_enabled=(a.exists)(ATTRIBUTE_RANK)!=0&&std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="focus_rank=0")).unwrap_or(true);
+ let mut native_rank_enabled=(a.exists)(ATTRIBUTE_RANK)!=0;
  let mut rank_diag=None;let mut rank_diag_count=0;
  a.message(&format!("BV Focus: rank-33 capacity reader enabled={rank_enabled}"));
  let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;let mut confirm_until=0;
  loop{
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
   let keys=KEYS.swap(0,O::Relaxed);
-  if keys&1!=0{cal.reset_focus();ranked=RankedFocus::default();next_rank=0;rank_diag=None;max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
+  if keys&1!=0{cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
   if keys&4!=0{confirm_until=now+1500;}
   if !active{if let Some(r)=&renderer{r.publish(0,&[]);}if let Some(r)=&mut legacy_radar{r.tick(now);}if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
@@ -355,7 +356,7 @@ extern "C" fn run(){
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
-   if new!=p||!good{confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;rank_diag=None;audio.reset();reveal=Reveal::default();max=[None;2];next_max=0;next_sample=0;}
+   if new!=p||!good{confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();reveal=Reveal::default();max=[None;2];next_max=0;next_sample=0;}
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
    cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
   }
@@ -389,7 +390,15 @@ extern "C" fn run(){
   let alpha=if visual_radar!=0&&!blocking&&visible{reveal.tracked(wheel||visual_radar==2)}else{reveal.step(hard||!visible,soft,wheel,now)};
   if now>=next_sample&&!hard&&(!soft||wheel)&&visible {
    next_sample=now+75;
-   if now>=next_max{next_max=now+150;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];}
+   if now>=next_max||(native_rank_enabled&&now>=next_native_rank){next_max=now+150;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];}
+   if native_rank_enabled&&now>=next_native_rank{
+    next_native_rank=now+300;
+    for (i,attribute) in [30u64,31].into_iter().enumerate(){
+     let t=Instant::now();
+     native_ranks[i]=a.u(ATTRIBUTE_RANK,&[p[0],p[1],attribute]).map(|v|v as i32).filter(|r|(0..=100).contains(r));
+     if t.elapsed().as_micros()>5000{native_rank_enabled=false;native_ranks=[None;2];a.message("BV: slow native capacity rank read; disabled until restart");break;}
+    }
+   }
    let focus=if a.boolean(ABILITY,&[p[0],p[1],0])==Some(true){a.f(FOCUS,&[p[0],p[1],0])}else{None};
    // ViceHook SDK ATTRIBUTE::GET_ATTRIBUTE_RANK(Entity,int). Only the
    // documented read-only rank for Special Max (33); no guessed memory offsets.
@@ -402,10 +411,11 @@ extern "C" fn run(){
    }
    if now.saturating_sub(stable_at)>=5000 {adrenaline.sample(&a,p,now,max,focus,ranked.capacity().unwrap_or(cal.last[2]),adrenaline_supported);}
    let old_bases=cal.last;
+   let focus_boost=gauges[2].known&&gauges[2].split<0.999;
    let confirm=confirm_until>now&&focus.is_some_and(|v|v>0.01)&&!adrenaline.state.gold&&now>=cal.blocked_until;
    if confirm{if let Some(v)=focus{ranked.confirm(v);}}
    // Do not write inferred rank capacity into the old fallback calibration.
-   let mut bases=cal.bases(model,max,if ranked.capacity().is_none()||confirm{focus}else{None},adrenaline.state.gold,confirm,now);
+   let mut bases=cal.bases(model,max,if ranked.capacity().is_none()||confirm{focus}else{None},adrenaline.state.gold,confirm,now,native_ranks,focus_boost);
    if let Some(cap)=ranked.capacity(){bases[2]=cap;}
    if confirm {confirm_until=0;a.message(&format!("BV focus calibration model={model} raw={focus:?} base={}",bases[2]));}
    if diag&&diag_count<240&&focus_diag!=Some((model,bases[2])){focus_diag=Some((model,bases[2]));a.message(&format!("BV focus model={model} raw={focus:?} base={}",bases[2]));diag_count+=1;}
@@ -414,12 +424,11 @@ extern "C" fn run(){
    for (i,v) in values.into_iter().enumerate(){
     let cap=if i<2{max[i]}else{None};
     gauges[i].update(v,cap,bases[i],now);
-    if i<2{gauges[i].sync_native_cap(v,cap,bases[i]);}else{gauges[i].sync_focus(v,bases[i]);}
    }
    let fills=[gauges[0].fill,gauges[1].fill,gauges[2].fill];
-   if diag&&rank_diag_count<120&&rank_diag!=Some((model,ranked.rank,max,bases[2])){
-    rank_diag=Some((model,ranked.rank,max,bases[2]));rank_diag_count+=1;
-    a.message(&format!("BV vitals model={model} special_max_rank={:?} rank_capacity={:?} raw={values:?} native_max={max:?} base={bases:?} fill={fills:?} boost={}",ranked.rank,ranked.capacity(),adrenaline.state.gold));
+   if diag&&rank_diag_count<120&&rank_diag!=Some((model,ranked.rank,max,bases,native_ranks,gauges.map(|g|g.split))){
+    rank_diag=Some((model,ranked.rank,max,bases,native_ranks,gauges.map(|g|g.split)));rank_diag_count+=1;
+    a.message(&format!("BV vitals model={model} special_max_rank={:?} rank_capacity={:?} raw={values:?} native_max={max:?} base={bases:?} fill={fills:?} splits={:?} native_ranks={native_ranks:?} boost={}",ranked.rank,ranked.capacity(),gauges.map(|g|g.split),adrenaline.state.gold));
    }
    survey.vitals(now,model,values,max,bases,fills,adrenaline.state.gold,survey_context,ranked.rank,ranked.capacity());
   }
@@ -457,13 +466,13 @@ mod calibration_229_tests {
   let original="356890461 25 17 20 0\n1066768470 25 17 5 1\n";
   std::fs::write(dir.join("calibration-v221.txt"),original).unwrap();
   let mut c=Cal::new(dir.clone());
-  assert_eq!(c.bases(356890461,[Some(25.),Some(17.)],Some(11.),false,false,1000)[2],20.);
-  assert_eq!(c.bases(356890461,[Some(25.),Some(17.)],Some(11.),false,true,1100)[2],11.);
+  assert_eq!(c.bases(356890461,[Some(25.),Some(17.)],Some(11.),false,false,1000,[None;2],false)[2],20.);
+  assert_eq!(c.bases(356890461,[Some(25.),Some(17.)],Some(11.),false,true,1100,[None;2],false)[2],11.);
   c.reset_focus();
-  assert_eq!(c.bases(1066768470,[Some(25.),Some(17.)],Some(5.),false,false,1200)[2],5.);
+  assert_eq!(c.bases(1066768470,[Some(25.),Some(17.)],Some(5.),false,false,1200,[None;2],false)[2],5.);
   c.save(6000);
   assert_eq!(std::fs::read_to_string(dir.join("calibration-v221.txt")).unwrap(),original);
-  let rows=calibration_rows(&dir.join("calibration-v229.txt"));
+  let rows=calibration_rows(&dir.join("calibration-v2212.txt"));
   assert_eq!(rows[0].focus,11.);assert_eq!(rows[1].focus,5.);
   std::fs::remove_dir_all(dir).unwrap();
  }
@@ -482,8 +491,8 @@ mod recovery_2210_tests{
   std::fs::write(backup.join("bettervitals-install.json"),r#"{"id":"gta-vi-better-vitals","version":"2.2.9"}"#).unwrap();
   std::fs::write(backup.join("calibration-v229.txt"),"12 25 17 11 1").unwrap();
   let mut c=Cal::new(dir.clone());assert_eq!(c.rows[0].focus,11.);c.save(6000);
-  assert_eq!(calibration_rows(&dir.join("calibration-v229.txt"))[0].focus,11.);
-  std::fs::write(dir.join("calibration-v229.txt"),"12 25 17 12 1").unwrap();
+  assert_eq!(calibration_rows(&dir.join("calibration-v2212.txt"))[0].focus,11.);
+  std::fs::write(dir.join("calibration-v2212.txt"),"12 25 17 12 1 50 50").unwrap();
   assert_eq!(Cal::new(dir).rows[0].focus,12.);
   std::fs::remove_dir_all(root).unwrap();
  }
