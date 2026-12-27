@@ -1,4 +1,4 @@
-// Better Vitals 2.2.15. Independent, click-through Windows HUD.
+// Better Vitals 2.2.16. Independent, click-through Windows HUD.
 // Only reads pixels of the foreground game and our own named shared mailbox.
 // No injection, no game writes, no hooks, no saved captures, no network.
 using System;
@@ -94,15 +94,15 @@ internal static class RadarRenderer {
    if(count>=(raw==1?3:2)){if(raw==2)seen=true;State=seen?raw:0;}return State;
   }
  }
- // Radio must be corroborated by two observations; a single lookalike
- // highlight must not hide the HUD. Hard game/menu flags remain immediate.
+ // The actual minimap has priority over lookalike rectangles in the scene.
+ // Only consecutive positive radio cues with absent minimap can enter radio mode.
  sealed class RadioLatch {
-  int seen,miss;uint until;
-  public bool Push(bool cue,bool radarVisible,bool geometry,uint now){
-   if(!geometry){seen=miss=0;until=0;return false;}
-   seen=cue?Math.Min(2,seen+1):0;miss=cue?0:Math.Min(2,miss+1);
+  int seen;uint until;
+  public bool Push(bool cue,int raw,bool geometry,uint now){
+   // A visible radar cancels radio immediately, even for a persistent white rectangle.
+   if(!geometry||raw==2){seen=0;until=0;return false;}
+   seen=cue&&raw==1?Math.Min(2,seen+1):0;
    if(seen>=2)until=unchecked(now+350);
-   if(miss>=2&&radarVisible)until=0;
    return seen>=2||(until!=0&&unchecked((int)(until-now))>0);
   }
  }
@@ -125,10 +125,11 @@ internal static class RadarRenderer {
   return best>=12&&frac>=.65&&(best+1)/((bg[5]+bg[6])*.5+1)>=2;
  }
  static int Spread(byte[] p,int w,int h){int min=255,max=0;for(int y=0;y<h;y+=7)for(int x=0;x<w;x+=7)for(int k=0;k<3;k++){int c=p[(y*w+x)*4+k];min=Math.Min(min,c);max=Math.Max(max,c);}return max-min;}
- static int Detect(byte[] p,byte[] top){if(Spread(p,RW,RH)<8)return Spread(top,TW,TH)>=12?1:0;
+ static int RadarEvidence(byte[] p){if(Spread(p,RW,RH)<8)return -1;
   bool t=Line(p,false,20,50,315),l=Line(p,true,33,40,170),r=Line(p,true,333,40,170);int n=(t?1:0)+(l?1:0)+(r?1:0);
   return n==3?2:(!t&&!r||n<=1)?1:0;
  }
+ static int Detect(byte[] p,byte[] top){int raw=RadarEvidence(p);return raw<0?(Spread(top,TW,TH)>=12?1:0):raw;}
  static bool White(byte[] p,int x,int y){int i=((y-20)*TW+x-820)*4;int b=p[i],g=p[i+1],r=p[i+2];return Math.Min(Math.Min(b,g),r)>=185&&Math.Max(Math.Max(b,g),r)-Math.Min(Math.Min(b,g),r)<35;}
  static double WhiteFrac(byte[] p,int l,int t,int r,int b){int n=0;for(int y=t;y<b;y++)for(int x=l;x<r;x++)if(White(p,x,y))n++;return (double)n/((r-l)*(b-t));}
  // Keyboard wheel's paired bright header shapes; only positive evidence, native flag is still primary.
@@ -171,7 +172,13 @@ internal static class RadarRenderer {
   for(int i=0;i<9;i++){if(s.Push(0)!=2)return 16;}if(s.Push(0)!=0)return 17;
   s.Reset();if(s.Push(2)!=0||s.Push(2)!=2)return 18;
   var radioTest=new RadioLatch();
-  if(radioTest.Push(true,true,true,100)||radioTest.Push(false,true,true,155)||radioTest.Push(true,false,true,210)||!radioTest.Push(true,false,true,265)||!radioTest.Push(false,true,true,320)||radioTest.Push(false,true,true,375))return 19;
+  // Regression: any number of matching rectangles cannot hide a visible radar.
+  for(uint t=100;t<2000;t+=55)if(radioTest.Push(true,2,true,t))return 19;
+  // Actual menu, including reopening, then instant exit on visible radar.
+  if(radioTest.Push(true,1,true,2100)||!radioTest.Push(true,1,true,2155)||radioTest.Push(true,2,true,2210))return 22;
+  if(radioTest.Push(true,1,true,2300)||!radioTest.Push(true,1,true,2355)||!radioTest.Push(false,0,true,2410)||radioTest.Push(false,0,true,2800))return 23;
+  // Uncertain or uncaptured radar never starts a radio latch.
+  if(radioTest.Push(true,0,true,2900)||radioTest.Push(true,0,true,2955)||radioTest.Push(true,1,false,3010))return 24;
   var f1=new Frame{count=1};var f2=new Frame{count=1};f1.items[0]=new Draw{id=1,x=2,a=.5f};f2.items[0]=f1.items[0];
   if(!SameDraws(f1,f2))return 20;f2.items[0].a=.6f;if(SameDraws(f1,f2))return 21;
   var p=new byte[RW*RH*4];var top=new byte[TW*TH*4];if(Detect(p,top)!=0)return 4;
@@ -199,12 +206,12 @@ internal static class RadarRenderer {
  }
  [STAThread] static int Main(string[] args){
   try{if(args.Length>0&&args[0]=="--selftest")return SelfTest(args.Length>1?args[1]:null);
-   if(args.Length!=4)return 1;int pid=int.Parse(args[0]);bool external=args[3]=="1";SetProcessDPIAware();try{File.WriteAllText(Path.Combine(args[2],"renderer.log"),"Better Vitals 2.2.15"+Environment.NewLine);}catch{}
+   if(args.Length!=4)return 1;int pid=int.Parse(args[0]);bool external=args[3]=="1";SetProcessDPIAware();try{File.WriteAllText(Path.Combine(args[2],"renderer.log"),"Better Vitals 2.2.16"+Environment.NewLine);}catch{}
    using(Process parent=Process.GetProcessById(pid))using(Mail mail=new Mail(args[1])){IntPtr screen=GetDC(IntPtr.Zero);if(screen==IntPtr.Zero)return 1;
     Layer layer=null;Surface output=null;Bitmap[] art=null;bool ready=false,shown=false;
     try{using(Surface radar=new Surface(screen,RW,RH))using(Surface top=new Surface(screen,TW,TH)){
      if(external){try{art=Load(args[2]);layer=new Layer();var handle=layer.Handle;ready=handle!=IntPtr.Zero;}catch{if(layer!=null)layer.Dispose();layer=null;ready=false;}}
-     var pixels=new byte[RW*RH*4];var header=new byte[TW*TH*4];var stable=new Stable();var radioLatch=new RadioLatch();Frame current=new Frame(),scratch=new Frame(),painted=new Frame();int lastX=0,lastY=0,lastW=0,lastH=0,slow=0;bool wheelCue=false,wasWheel=false;uint wheelUntil=0;int wheelSeen=0;string priorLog="";int logCount=0;
+     var pixels=new byte[RW*RH*4];var header=new byte[TW*TH*4];var stable=new Stable();var radioLatch=new RadioLatch();Frame current=new Frame(),scratch=new Frame(),painted=new Frame();int lastX=0,lastY=0,lastW=0,lastH=0,slow=0;bool wheelCue=false,wasWheel=false;uint wheelUntil=0;int wheelSeen=0;string priorLog="";int logCount=0;long perfSamples=0,perfRadar=0,perfHeader=0,perfSum=0,perfMax=0,perfSlow=0;int perfReports=0;uint perfAt=GetTickCount();
      while(!parent.HasExited&&!mail.Stop){
       var timer=Stopwatch.StartNew();Application.DoEvents();
       IntPtr h=GetForegroundWindow();uint owner=0;RECT r;PT pos=new PT(0,0);GetWindowThreadProcessId(h,out owner);
@@ -213,16 +220,26 @@ internal static class RadarRenderer {
       r=new RECT();if(game)game=GetClientRect(h,out r);int w=r.r-r.l,ht=r.b-r.t;
       bool geometry=game&&w>=960&&ht>=540&&w<=7680&&ht<=4320&&Math.Abs(w*9-ht*16)<32;
       int raw=0;bool cue=false,radio=false;
-      if(geometry&&Capture(screen,radar,pos,w,ht,0,865,370,195)&&Capture(screen,top,pos,w,ht,820,20,280,160)){
-       Marshal.Copy(radar.Bits,pixels,0,pixels.Length);Marshal.Copy(top.Bits,header,0,header.Length);
-       raw=Detect(pixels,header);radio=RadioCue(header);cue=!radio&&raw!=2&&WheelCue(header);
+      bool captured=false,headerCaptured=false;
+      if(geometry&&Capture(screen,radar,pos,w,ht,0,865,370,195)){
+       captured=true;Marshal.Copy(radar.Bits,pixels,0,pixels.Length);
+       raw=RadarEvidence(pixels);
+       // The header cannot override a present minimap. Avoid the second GDI
+       // capture/flush completely in the common gameplay case.
+       if(raw!=2&&Capture(screen,top,pos,w,ht,820,20,280,160)){
+        headerCaptured=true;Marshal.Copy(top.Bits,header,0,header.Length);
+        if(raw<0)raw=Spread(header,TW,TH)>=12?1:0;
+        cue=WheelCue(header);
+        radio=raw==1&&!cue&&RadioCue(header);
+       }
+       if(raw<0)raw=0;
       }
       if(timer.ElapsedMilliseconds>100){raw=0;cue=false;radio=false;slow++;}else slow=0;
       if(!geometry)stable.Reset();int state=stable.Push(raw);wheelSeen=cue?Math.Min(2,wheelSeen+1):0;wheelCue=wheelSeen>=1;
       if(mail.Get(scratch)){Frame swap=current;current=scratch;scratch=swap;}
       uint wall=GetTickCount();uint age=unchecked(wall-current.stamp);
       if(!geometry){wheelUntil=0;wasWheel=false;}
-      bool radioActive=radioLatch.Push(radio,state==2,geometry,wall);
+      bool radioActive=radioLatch.Push(radio,raw,geometry&&captured,wall);
       if(radioActive){wheelUntil=0;wasWheel=false;}
       if(radioActive){state=3;wheelCue=false;wheelSeen=0;}
       bool inWheel=!radioActive&&((current.flags&Wheel)!=0||wheelCue);
@@ -251,6 +268,11 @@ internal static class RadarRenderer {
       if(logCount<600&&logState!=priorLog){priorLog=logState;logCount++;try{File.AppendAllText(Path.Combine(args[2],"renderer.log"),DateTime.Now.ToString("HH:mm:ss.fff")+" "+logState+Environment.NewLine);}catch{}}
       // Report current detector state only, never queued historical transitions.
       mail.Status(layerOwned,state);
+      long elapsed=timer.ElapsedMilliseconds;perfSamples++;if(captured)perfRadar++;if(headerCaptured)perfHeader++;perfSum+=elapsed;perfMax=Math.Max(perfMax,elapsed);if(elapsed>=10)perfSlow++;
+      if(perfReports<24&&unchecked(wall-perfAt)>=15000){
+       try{File.AppendAllText(Path.Combine(args[2],"renderer.log"),String.Format("PERF samples={0} radar={1} header={2} average_ms={3:F2} max_ms={4} over10ms={5}",perfSamples,perfRadar,perfHeader,(double)perfSum/Math.Max(1,perfSamples),perfMax,perfSlow)+Environment.NewLine);}catch{}
+       perfSamples=perfRadar=perfHeader=perfSum=perfMax=perfSlow=0;perfAt=wall;perfReports++;
+      }
       if(slow>=3)break;
       int delay=Math.Max(10,55-(int)timer.ElapsedMilliseconds);Thread.Sleep(delay);
      }

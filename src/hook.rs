@@ -264,6 +264,22 @@ impl ArmorProbe {
 // Session-wide guard: do not retry an optional native after a measured slow call,
 // even after a character swap. Cannot interrupt the first in-flight call.
 // Keep the original result from that call if valid.
+// Aggregate timing across entire script ticks; individual native timers alone
+// cannot identify a costly group, UI read or render submission.
+#[derive(Default)]
+struct TickPerf{next:u64,n:u64,sum:[u128;6],max:[u128;6],slow:u64,reports:u8}
+impl TickPerf{
+ fn record(&mut self,a:&Api,now:u64,values:[u128;6]){
+  self.n+=1;for(i,v)in values.into_iter().enumerate(){self.sum[i]+=v;self.max[i]=self.max[i].max(v);}
+  if values[0]>=5000{self.slow+=1;}
+  if self.next==0{self.next=now+15000;}
+  if now>=self.next&&self.reports<24{
+   let avg=self.sum.map(|v|v/self.n.max(1)as u128);
+   a.message(&format!("BV perf tick us: n={} avg={avg:?} max={:?} over5ms={} (total,ui,context,vitals,armor,draw_io)",self.n,self.max,self.slow));
+   self.n=0;self.sum=[0;6];self.max=[0;6];self.slow=0;self.next=now+15000;self.reports+=1;
+  }
+ }
+}
 fn guarded_optional<T>(a:&Api,bit:u32,name:&str,call:impl FnOnce()->Option<T>)->Option<T>{
     if SLOW_OPTIONAL.load(O::Relaxed)&bit!=0{return None}
     let start=Instant::now();
@@ -372,7 +388,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.15 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.16 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -385,15 +401,17 @@ extern "C" fn run(){
  let mut native_rank_enabled=(a.exists)(ATTRIBUTE_RANK)!=0;
  let mut rank_diag=None;let mut rank_diag_count=0;
  a.message(&format!("BV Focus: rank-33 capacity reader enabled={rank_enabled}"));
- let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;let mut confirm_until=0;
+ let mut perf=TickPerf::default();let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;let mut confirm_until=0;
  loop{
+  let tick_start=Instant::now();
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
   let keys=KEYS.swap(0,O::Relaxed);
   if keys&1!=0{cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
   if keys&4!=0{confirm_until=now+1500;}
   if !active{if let Some(r)=&renderer{r.publish(0,&[]);}if let Some(r)=&mut legacy_radar{r.tick(now);}if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
-  ui.tick(now);
+  let ui_start=Instant::now();ui.tick(now);let ui_us=ui_start.elapsed().as_micros();
+  let context_start=Instant::now();
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
@@ -401,6 +419,7 @@ extern "C" fn run(){
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
    cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
   }
+  let context_us=context_start.elapsed().as_micros();
   let mut wheel=ui.wheel;
   let blocking=!valid||MENU.load(O::Relaxed)!=0||now<prehide||ui.explicit_hard||cx.black||cx.cinema;
   let (mut hard,mut soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active,wheel);
@@ -430,6 +449,7 @@ extern "C" fn run(){
   }
 
   let alpha=if visual_radar!=0&&!blocking&&visible{reveal.tracked(wheel||visual_radar==2)}else{reveal.step(hard||!visible,soft,wheel,now)};
+  let vitals_start=Instant::now();
   if now>=next_sample&&!hard&&(!soft||wheel)&&visible {
    next_sample=now+75;
    if now>=next_max||(native_rank_enabled&&now>=next_native_rank){next_max=now+150;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];}
@@ -474,10 +494,12 @@ extern "C" fn run(){
    }
    survey.vitals(now,model,values,max,bases,fills,adrenaline.state.gold,survey_context,ranked.rank,ranked.capacity());
   }
+  let vitals_us=vitals_start.elapsed().as_micros();let armor_start=Instant::now();
   // Do not probe during startup/menus, or while the regular health gauge is unknown.
   if armor_supported && alpha>=0.99 && gauges[0].known && !hard && (!soft||wheel) && visible && now.saturating_sub(stable_at)>=5000 {
    armor_probe.sample(&a,p,now,&mut armor);
   }else{armor_probe.pause();}
+  let armor_us=armor_start.elapsed().as_micros();let draw_start=Instant::now();
   let drawn=alpha>0.&&gauges[0].known;
   if drawn{
    armor.step(dt);
@@ -494,6 +516,8 @@ extern "C" fn run(){
   }
   if notice.as_mut().is_some_and(|n|n.draw(&a,now,drawn&&!hard&&!soft&&visible)){notice=None;}
   cal.save(now);
+  let draw_us=draw_start.elapsed().as_micros();
+  if perf.reports<24{perf.record(&a,now,[tick_start.elapsed().as_micros(),ui_us,context_us,vitals_us,armor_us,draw_us]);}
   (a.wait)(0);
  }
 }
