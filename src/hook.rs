@@ -91,21 +91,21 @@ impl Art{
       let bx=x+w*split;let bw=w*(v-split);
       let gp=w*(wipe-split).max(0.);
       self.draw(a,gold+4,bx,fill_y,gp,17.,alpha);
-      if trail{self.draw(a,normal+4,bx+gp,fill_y,bw-gp,17.,alpha);}
+      if bonus_flat_end(v,trail){self.draw(a,normal+4,bx+gp,fill_y,bw-gp,17.,alpha);}
       else{self.cap(a,normal+4,normal+3,bx+gp,fill_y,bw-gp,17.,alpha);}
      }
     }else if v>split {
      self.draw(a,j+2,x,fill_y,w*split,17.,alpha);let bx=x+w*split;let bw=w*(v-split);
-     if trail{self.draw(a,j+4,bx,fill_y,bw,17.,alpha);}else{self.cap(a,j+4,j+3,bx,fill_y,bw,17.,alpha);}
+     if bonus_flat_end(v,trail){self.draw(a,j+4,bx,fill_y,bw,17.,alpha);}else{self.cap(a,j+4,j+3,bx,fill_y,bw,17.,alpha);}
     }else{self.draw(a,j+if trail{2}else{1},x,fill_y,w*v,17.,alpha);}
     if v>split {
      let bx=x+w*split;let bw=w*(v-split);let f=g[i].bonus(now)*alpha;
-     if trail{self.draw(a,9,bx,fill_y,bw,17.,f);}else{self.cap(a,9,8,bx,fill_y,bw,17.,f);}
+     if bonus_flat_end(v,trail){self.draw(a,9,bx,fill_y,bw,17.,f);}else{self.cap(a,9,8,bx,fill_y,bw,17.,f);}
     }
    }
    let warning=if i==0&&g[i].known&&g[i].ratio>0.&&g[i].ratio<=0.2 {beat.map(|b|pulse((now-b+1150)%1200,1200))}else{None};
    if let Some(p)=warning{self.draw(a,if trail{5}else{1},x,fill_y,w*v,17.,hud_alpha*p);}
-   if split<0.999&&g[i].known{self.draw(a,4,(x+w*split-0.625).clamp(x,x+w-1.25),fill_y,1.25,17.,alpha);}
+   if g[i].known{if let Some(nx)=bonus_notch_x(x,w,split){self.draw(a,4,nx,fill_y,BONUS_NOTCH_WIDTH,17.,alpha);}}
    let cx=x+w*0.5-9.5;let icon_gold=theme.gold&&theme.sweep>=0.5;
    let icon=if icon_gold{gold}else{normal};
    self.draw(a,icon,cx,icon_y,19.,19.,alpha*if g[i].known{1.}else{0.42});
@@ -331,7 +331,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.13 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.14 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();

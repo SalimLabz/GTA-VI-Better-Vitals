@@ -133,7 +133,7 @@ internal static class RadarRenderer {
  static bool Finite(float v){return !float.IsNaN(v)&&!float.IsInfinity(v);}
  static void Paint(Bitmap target,Bitmap[] art,Frame f,float sx,float sy){
   using(Graphics g=Graphics.FromImage(target))using(ImageAttributes attr=new ImageAttributes()){
-   g.Clear(Color.Transparent);g.CompositingMode=CompositingMode.SourceOver;g.InterpolationMode=InterpolationMode.HighQualityBilinear;g.PixelOffsetMode=PixelOffsetMode.Half;
+   g.Clear(Color.Transparent);g.CompositingMode=CompositingMode.SourceOver;g.InterpolationMode=InterpolationMode.HighQualityBilinear;g.PixelOffsetMode=PixelOffsetMode.Half;attr.SetWrapMode(WrapMode.TileFlipXY);
    for(int i=0;i<f.count;i++){Draw d=f.items[i];if(d.id<0||d.id>=art.Length||!Finite(d.x)||!Finite(d.y)||!Finite(d.w)||!Finite(d.h)||!Finite(d.a)||d.w<=0||d.h<=0||d.a<=0||d.x<0||d.x+d.w>RW+1||d.y<Top||d.y+d.h>1081)continue;
     float x=d.x*sx,y=(d.y-Top)*sy,w=d.w*sx,h=d.h*sy;var image=art[d.id];var mat=new ColorMatrix();mat.Matrix33=Math.Min(1,d.a);attr.SetColorMatrix(mat);
     g.DrawImage(image,new PointF[]{new PointF(x,y),new PointF(x+w,y),new PointF(x,y+h)},new RectangleF(0,0,image.Width,image.Height),GraphicsUnit.Pixel,attr);

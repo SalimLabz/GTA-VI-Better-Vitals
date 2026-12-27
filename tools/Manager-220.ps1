@@ -350,6 +350,17 @@ function Apply-Install($Info,[string]$Source,$Release,[bool]$Heartbeat){
         Copy-Item -LiteralPath (Join-Path $Source 'payload/BetterVitals.asi') -Destination $stage
         Copy-Item -LiteralPath (Join-Path $Source 'payload/BetterVitals') -Destination $stage -Recurse
         $new=Join-Path $stage 'BetterVitals'
+        # Only the two verified package scripts may be unblocked. Never change
+        # PowerShell policy or strip the Internet mark from unrelated files.
+        foreach($name in @('AutoUpdate.ps1','UpdateManager.ps1')){
+            $scriptPath=Join-Path $new $name
+            $entry=$Release.files.PSObject.Properties["BetterVitals/$name"]
+            if(!$entry -or !(Test-Path -LiteralPath $scriptPath -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $scriptPath -Algorithm SHA256).Hash -ine $entry.Value){
+                throw "Staged updater checksum mismatch: $name"
+            }
+            Unblock-File -LiteralPath $scriptPath
+        }
         $settings=Join-Path $Info.Assets 'settings.ini'
         $content=if(Test-Path -LiteralPath $settings -PathType Leaf){Get-Content -LiteralPath $settings -Raw}else{''}
         $content=($content -replace '(?im)^\s*heartbeat\s*=.*(?:\r?\n|$)','').Trim()

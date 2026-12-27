@@ -1,4 +1,26 @@
 //! Pure state machine. All times are monotonic milliseconds.
+pub const BONUS_NOTCH_WIDTH:f32=2.;
+/// No end-of-bar join on a full reserve, including the bonus pulse.
+pub fn bonus_flat_end(fill:f32,trail:bool)->bool{trail||fill>=0.999}
+/// Never clamp a bonus separator onto an outer border.
+pub fn bonus_notch_x(x:f32,w:f32,split:f32)->Option<f32>{
+ let pos=w*split;
+ if pos.is_finite()&&pos>=3.&&w-pos>=3.{Some(x+pos-BONUS_NOTCH_WIDTH/2.)}else{None}
+}
+#[cfg(test)]
+mod bonus_art_tests{
+ use super::*;
+ #[test] fn terminal_bonus_has_no_extra_cap(){
+  assert!(bonus_flat_end(1.,false));assert!(bonus_flat_end(0.8,true));assert!(!bonus_flat_end(0.8,false));
+ }
+ #[test] fn notch_does_not_stack_on_outer_edge(){
+  assert_eq!(bonus_notch_x(154.,89.,0.75),Some(219.75));
+  assert_eq!(bonus_notch_x(154.,89.,1.),None);
+  assert_eq!(bonus_notch_x(154.,89.,0.99),None);
+  assert_eq!(bonus_notch_x(154.,89.,0.01),None);
+  assert_eq!(bonus_notch_x(154.,89.,f32::NAN),None);
+ }
+}
 #[derive(Clone,Copy,Debug,Default)]
 pub struct Gauge {
     pub fill:f32, pub split:f32, pub known:bool, pub ratio:f32,
