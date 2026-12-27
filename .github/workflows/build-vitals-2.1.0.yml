@@ -39,7 +39,10 @@ jobs:
           $out=Join-Path (Resolve-Path 'target/x86_64-pc-windows-msvc/release').Path 'setup.exe'
           $args=@('/nologo','/target:winexe','/codepage:65001','/platform:x64','/optimize+',"/out:$out")
           foreach($name in @('PresentationFramework','PresentationCore','WindowsBase','System.Xaml','System.Windows.Forms')){$args+=("/r:"+ (Join-Path $refs "$name.dll"))}
-          $args+=@('/resource:tools/SetupBackend.ps1,SetupBackend.ps1','/resource:tools/Manager-220.ps1,Manager-220.ps1','tools/Setup.cs')
+          $backend=(Resolve-Path 'tools\SetupBackend.ps1').Path
+          $manager=(Resolve-Path 'tools\Manager-220.ps1').Path
+          $source=(Resolve-Path 'tools\Setup.cs').Path
+          $args+=@("/resource:$backend,SetupBackend.ps1","/resource:$manager,Manager-220.ps1",$source)
           & $csc @args
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - name: Retrieve the original installer and assets
