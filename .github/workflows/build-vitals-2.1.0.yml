@@ -38,7 +38,7 @@ jobs:
           $refs=Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8'
           $out=Join-Path (Resolve-Path 'target/x86_64-pc-windows-msvc/release').Path 'setup.exe'
           $args=@('/nologo','/target:winexe','/codepage:65001','/platform:x64','/optimize+',"/out:$out")
-          foreach($name in @('PresentationFramework','PresentationCore','WindowsBase','System.Xaml','System.Windows.Forms')){$args+=("/r:"+ (Join-Path $refs "$name.dll"))}
+          foreach($name in @('PresentationFramework','PresentationCore','WindowsBase','System.Xaml')){$args+=("/r:"+ (Join-Path $refs "$name.dll"))}
           $backend=(Resolve-Path 'tools\SetupBackend.ps1').Path
           $manager=(Resolve-Path 'tools\Manager-220.ps1').Path
           $source=(Resolve-Path 'tools\Setup.cs').Path
