@@ -50,7 +50,8 @@ if($SelfTest){
  Write-Host 'Self-test passed (main swap chain, percentiles, spikes, CPU correlation, empty capture)';exit 0
 }
 $base=Join-Path $env:LOCALAPPDATA 'GTA-VI-Performance-Diagnostic'
-if($SmokeTest){$Seconds=5;$Label='smoke-test';$base=Join-Path ([IO.Path]::GetTempPath()) ('GTA-VI-Perf-Smoke-'+[guid]::NewGuid().ToString('N'))}
+$duration=if($SmokeTest){5}else{$Seconds}
+if($SmokeTest){$Label='smoke-test';$base=Join-Path ([IO.Path]::GetTempPath()) ('GTA-VI-Perf-Smoke-'+[guid]::NewGuid().ToString('N'))}
 New-Item -ItemType Directory -Force -Path $base|Out-Null
 if(!$Label){$Label=Read-Host 'Nom du test (ex. tous-mods, sans-BetterVitals)'}
 $Label=($Label -replace '[^a-zA-Z0-9_-]','_');if(!$Label){$Label='test'};if($Label.Length -gt 60){$Label=$Label.Substring(0,60)}
@@ -122,7 +123,7 @@ try{$modules=@(Get-Process -Id $gameId -Module -ErrorAction Stop|ForEach-Object 
  if($match -or $_.ModuleName -match '(?i)\.asi$|vicehook|reshade|script|bettervitals' -or ($env:WINDIR -and !$p.StartsWith($env:WINDIR,[StringComparison]::OrdinalIgnoreCase))){[pscustomobject]@{module=$_.ModuleName;path=(Safe $p);mod_root=$match;version=$_.FileVersionInfo.FileVersion}}
 });Save-Csv $modules 'modules.csv'}catch{Note "Modules non accessibles : $($_.Exception.Message)"}
 $bv=@(foreach($r in $roots){$cfg=Join-Path $r 'BetterVitals\settings.ini';if(Test-Path -LiteralPath $cfg){Get-Content -LiteralPath $cfg|Where-Object {$_ -match '^\s*(external_render|radar_visual|heartbeat|auto_update|focus_rank)\s*='}}})
-$meta=[ordered]@{tool='1.0';label=$Label;duration_requested_s=$Seconds;game_process=$gameName;game_pid=$gameId;game_path=(Safe $gamePath);logical_processors=[Environment]::ProcessorCount;presentmon=$pmOK;presentmon_version='2.6.1';mod_roots=@($roots|ForEach-Object {Safe $_});better_vitals_settings=$bv;inventory_entries=$inventory.Count;loaded_modules_reported=$modules.Count;qpc_frequency=[Diagnostics.Stopwatch]::Frequency;start_utc=[DateTime]::UtcNow.ToString('o')}
+$meta=[ordered]@{tool='1.0';label=$Label;duration_requested_s=$duration;game_process=$gameName;game_pid=$gameId;game_path=(Safe $gamePath);logical_processors=[Environment]::ProcessorCount;presentmon=$pmOK;presentmon_version='2.6.1';mod_roots=@($roots|ForEach-Object {Safe $_});better_vitals_settings=$bv;inventory_entries=$inventory.Count;loaded_modules_reported=$modules.Count;qpc_frequency=[Diagnostics.Stopwatch]::Frequency;start_utc=[DateTime]::UtcNow.ToString('o')}
 try{$meta.cpu=@(Get-CimInstance Win32_Processor -OperationTimeoutSec 3|Select-Object Name,NumberOfCores,NumberOfLogicalProcessors);$meta.gpu=@(Get-CimInstance Win32_VideoController -OperationTimeoutSec 3|Select-Object Name,DriverVersion);$meta.ram_bytes=(Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 3).TotalPhysicalMemory;$meta.os=(Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 3).BuildNumber}catch{Note 'Informations materielles partielles.'}
 # Slow CIM providers are disabled after first failure or excessive duration.
 $bad=@{}
@@ -156,7 +157,7 @@ try{
   try{$nvProc=Start-Process -FilePath $nv -ArgumentList '--query-gpu=timestamp,index,name,temperature.gpu,utilization.gpu,memory.used,memory.total,clocks.current.graphics,power.draw,pstate --format=csv,nounits --loop=2' -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $outDir 'nvidia.csv') -RedirectStandardError (Join-Path $outDir 'nvidia-errors.txt')}catch{Note 'Telemetrie NVIDIA indisponible.'}
  }
  if(!$SmokeTest){Start-Sleep -Seconds 10}
- $start=QpcMs;$end=$start+$Seconds*1000;$meta.capture_start_qpc_ms=$start
+ $start=QpcMs;$end=$start+$duration*1000;$meta.capture_start_qpc_ms=$start
  $previous=Snapshot;$prevTime=QpcMs;$iter=0
  while((QpcMs) -lt $end){
   if(!(Get-Process -Id $gameId -ErrorAction SilentlyContinue)){Note 'Jeu ferme : arret de la capture.';break}
