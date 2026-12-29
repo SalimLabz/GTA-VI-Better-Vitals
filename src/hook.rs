@@ -402,7 +402,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.1.4 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.1.5 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -526,10 +526,11 @@ extern "C" fn run(){
   if oxygen_supported&&started&&valid&&visible&&!hard&&(!soft||wheel)&&now>=next_oxygen{
    next_oxygen=now+150;let t=Instant::now();
    let underwater=a.boolean(UNDERWATER,&p);
-   let (r,c)=if underwater==Some(true){(a.f(BREATH_REMAINING,&p),a.f(BREATH_CONSUMED,&p))}else{(None,None)};
-   oxygen.update(oxygen_ratio(underwater==Some(true),r,c),now);
+   let recovering=oxygen.ratio().is_some();
+   let (r,c)=if underwater==Some(true)||(underwater==Some(false)&&recovering){(a.f(BREATH_REMAINING,&p),a.f(BREATH_CONSUMED,&p))}else{(None,None)};
+   oxygen.observe(underwater,oxygen_ratio(true,r,c),now);
    if t.elapsed().as_micros()>5000{oxygen_supported=false;oxygen=OxygenMeter::default();a.message("BV oxygen: slow read; disabled until restart");}
-   if oxygen_diag<60&&((underwater==Some(true)&&(now>=oxygen_diag_next||!oxygen_was))||(oxygen_was&&underwater!=Some(true))){
+   if oxygen_diag<60&&(((underwater==Some(true)||recovering)&&(now>=oxygen_diag_next||!oxygen_was&&underwater==Some(true)))||(oxygen_was&&underwater!=Some(true))||(recovering&&oxygen.ratio().is_none())){
     oxygen_diag+=1;oxygen_diag_next=now+1000;a.message(&format!("BV oxygen: underwater={underwater:?} remaining={r:?} consumed={c:?} ratio={:?}",oxygen.ratio()));
    }
    oxygen_was=underwater==Some(true);

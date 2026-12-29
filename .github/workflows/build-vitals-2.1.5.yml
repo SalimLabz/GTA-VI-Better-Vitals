@@ -1,0 +1,62 @@
+name: Build BetterVitals 2.1.5
+on:
+  push:
+    branches: [build-bettervitals-215-recovery]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test and compile Windows x64
+        shell: pwsh
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --offline --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --offline --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile independent Windows HUD renderer
+        shell: pwsh
+        run: |
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $source=(Resolve-Path -LiteralPath 'tools\RadarRenderer.cs').Path
+          $out=Join-Path (Resolve-Path -LiteralPath 'target\x86_64-pc-windows-msvc\release').Path 'radar_renderer.exe'
+          & $csc /nologo /target:winexe /platform:x64 /unsafe /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$out" $source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile graphical Windows installer
+        shell: pwsh
+        run: |
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $refs=Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8'
+          $out=Join-Path (Resolve-Path 'target/x86_64-pc-windows-msvc/release').Path 'setup.exe'
+          $args=@('/nologo','/target:winexe','/codepage:65001','/platform:x64','/optimize+',"/out:$out")
+          foreach($name in @('PresentationFramework','PresentationCore','WindowsBase','System.Xaml')){$args+=("/r:"+ (Join-Path $refs "$name.dll"))}
+          $backend=(Resolve-Path 'tools\SetupBackend.ps1').Path
+          $manager=(Resolve-Path 'tools\Manager-220.ps1').Path
+          $source=(Resolve-Path 'tools\Setup.cs').Path
+          $args+=@("/resource:$backend,SetupBackend.ps1","/resource:$manager,Manager-220.ps1",$source)
+          & $csc @args
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Retrieve the original installer and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git show '2d356fc39a8bd678cb0a6bc1e5d6df1ce16802b6:downloads/GTA-VI-Better-Vitals-2.0.0-Windows.zip' > seed.zip
+      - name: Package and exercise the installed-version upgrade
+        shell: pwsh
+        run: ./tools/Package-215.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GTA-VI-Better-Vitals-2.1.5-Windows
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 14
+

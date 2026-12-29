@@ -790,14 +790,58 @@ impl RankedFocus {
      if !r.is_finite()||!c.is_finite()||!total.is_finite()||r<0.||c<0.||total<=0.||total>100000.{return None;}
      Some((r/total).clamp(0.,1.))
  }
- /// Track oxygen separately from stamina; a surfaced or invalid sample clears all pulse history.
+ /// Track oxygen independently of stamina across dive/recovery transitions.
+ /// A full reserve in a surfaced frame is held once before restoring stamina.
  #[derive(Clone,Copy,Debug,Default)]
- pub struct OxygenMeter { gauge:Gauge }
+ pub struct OxygenMeter {
+     gauge:Gauge, last_sample:u64, last_valid:u64, surface:bool,
+     native_high:f32,native_progress:u64, full_since:Option<u64>,
+ }
  impl OxygenMeter {
-     pub fn update(&mut self,ratio:Option<f32>,now:u64){
-         if let Some(v)=ratio.filter(|v|v.is_finite()&&(0. ..=1.).contains(v)){
-             self.gauge.update(Some(v),Some(1.),1.,now);
-         }else{*self=Self::default();}
+     pub fn observe(&mut self,underwater:Option<bool>,ratio:Option<f32>,now:u64){
+         let ratio=ratio.filter(|v|v.is_finite()&&(0. ..=1.).contains(v));
+         let dt=now.saturating_sub(self.last_sample).min(300) as f32;
+         self.last_sample=now;
+         match underwater {
+             Some(true)=>{
+                 self.surface=false;self.full_since=None;
+                 if let Some(v)=ratio{
+                     self.last_valid=now;self.gauge.update(Some(v),Some(1.),1.,now);
+                 }else if now.saturating_sub(self.last_valid)>600{*self=Self::default();}
+             }
+             Some(false)=>{
+                 self.last_valid=now;
+                 if !self.gauge.known{return;}
+                 if !self.surface{
+                     self.surface=true;self.native_high=self.gauge.fill;
+                     self.native_progress=now;self.full_since=None;
+                     if self.gauge.fill>=0.9999{self.full_since=Some(now);}
+                     // The first surface sample starts the recovery, never jumps to full.
+                     return;
+                 }
+                 if let Some(t)=self.full_since{
+                     if now.saturating_sub(t)>=150{*self=Self::default();}
+                     return;
+                 }
+                 if let Some(v)=ratio{
+                     if v>self.native_high+0.001{
+                         self.native_high=v;self.native_progress=now;
+                     }
+                 }
+                 // Some builds reset or stop providing breath values at the surface.
+                 // Prefer progressing native data, but limit visual recovery to the
+                 // approximately 3-second full refill observed in the supplied clip.
+                 // A missing/stalled signal is bounded by the same visual rate.
+                 let target=if ratio.is_none()||now.saturating_sub(self.native_progress)>=900{1.}else{self.native_high};
+                 let v=(self.gauge.fill+dt/3000.).min(target.max(self.gauge.fill)).min(1.);
+                 self.gauge.update(Some(v),Some(1.),1.,now);
+                 if v>=0.9999{
+                     self.gauge.update(Some(1.),Some(1.),1.,now);
+                     self.full_since=Some(now);
+                 }
+             }
+             None=>{if now.saturating_sub(self.last_valid)>600{*self=Self::default();}}
+         }
      }
      pub fn ratio(&self)->Option<f32>{self.gauge.known.then_some(self.gauge.fill)}
      pub fn icon(&self,now:u64)->(i8,f32){self.gauge.icon(now)}
@@ -822,12 +866,40 @@ impl RankedFocus {
      #[test]fn oxygen_slot_and_pulse_direction(){
          let mut o=OxygenMeter::default();
          assert_eq!(o.ratio(),None);
-         o.update(Some(1.),100);assert_eq!(o.ratio(),Some(1.));assert_eq!(o.icon(100).1,0.);
-         o.update(Some(0.7),250);assert_eq!(o.icon(250).0,-1);assert!(o.icon(250).1>0.);
-         o.update(Some(0.8),400);assert_eq!(o.icon(400).0,1);assert!(o.icon(400).1>0.);
-         o.update(None,550);assert_eq!(o.ratio(),None);assert_eq!(o.icon(550).1,0.);
-         o.update(Some(0.9),600);assert_eq!(o.icon(600).1,0.);
-         o.update(Some(0.),750);assert_eq!(o.ratio(),Some(0.));
+         o.observe(Some(true),Some(1.),100);assert_eq!(o.ratio(),Some(1.));assert_eq!(o.icon(100).1,0.);
+         o.observe(Some(true),Some(0.7),250);assert_eq!(o.icon(250).0,-1);assert!(o.icon(250).1>0.);
+         o.observe(Some(true),Some(0.8),400);assert_eq!(o.icon(400).0,1);assert!(o.icon(400).1>0.);
+         o.observe(Some(false),Some(1.),550);assert_eq!(o.ratio(),Some(0.8));
+         o.observe(Some(false),Some(1.),700);assert!(o.ratio().unwrap()>0.8&&o.ratio().unwrap()<1.);
+         assert_eq!(o.icon(700).0,1);
+         o.observe(Some(true),Some(0.4),850);assert_eq!(o.ratio(),Some(0.4));assert_eq!(o.icon(850).0,-1);
+     }
+     #[test]fn surface_hold_until_full_even_if_native_resets(){
+         let mut o=OxygenMeter::default();
+         o.observe(Some(false),Some(1.),0);assert_eq!(o.ratio(),None);
+         o.observe(Some(true),Some(0.),150);
+         o.observe(Some(false),Some(1.),300);assert_eq!(o.ratio(),Some(0.));
+         for i in 1..20{o.observe(Some(false),Some(1.),300+i*150);assert!(o.ratio().unwrap()<1.);}
+         o.observe(Some(false),Some(1.),3300);assert_eq!(o.ratio(),Some(1.));
+         o.observe(Some(false),Some(1.),3450);assert_eq!(o.ratio(),None);
+     }
+     #[test]fn surface_native_progress_and_missing_fallback(){
+         let mut o=OxygenMeter::default();
+         o.observe(Some(true),Some(0.25),100);
+         o.observe(Some(false),Some(0.25),250);
+         o.observe(Some(false),Some(0.27),400);
+         assert!((o.ratio().unwrap()-0.27).abs()<0.0001);
+         o.observe(Some(false),None,550);assert!(o.ratio().unwrap()>0.27);
+         for i in 1..=25{o.observe(Some(false),None,550+i*150);}
+         assert_eq!(o.ratio(),None);
+     }
+     #[test]fn full_dive_and_invalid_status_clear(){
+         let mut o=OxygenMeter::default();
+         o.observe(Some(true),Some(1.),150);
+         o.observe(Some(false),Some(1.),300);assert_eq!(o.ratio(),Some(1.));
+         o.observe(Some(false),Some(1.),450);assert_eq!(o.ratio(),None);
+         o.observe(Some(true),Some(0.3),600);
+         o.observe(None,None,1350);assert_eq!(o.ratio(),None);
      }
      #[test]fn optional_toggle(){assert!(toggle_enabled("heartbeat=1"));assert!(!toggle_enabled("heartbeat=1\r\nhud_toggle_key=0\r\n"));}
  }

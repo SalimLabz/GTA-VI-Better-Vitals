@@ -1,11 +1,9 @@
-## Better Vitals 2.1.4 — Test release
+## Better Vitals 2.1.5 — Test build
 
-- Oxygen replaces stamina underwater and restores the normal stamina slot on surfacing.
-- Light-blue oxygen fill, original lung pictogram, red/blue directional icon pulses.
-- Rounded right edge for focus, including bonus and boost states.
-- Installer uses the supplied in-game HUD reference with aligned labels.
-- Includes 2.1.3 candidate's optional Page Up setting (hud_toggle_key=0).
-- Existing radar, load screen, health, stamina and focus tracking retained.
+- Oxygen is retained after surfacing until fully refilled; native breath progress is sampled throughout recovery. It returns to stamina after a full sample. If the engine resets or stops providing breath values, a bounded visual recovery matches the approximately three-second refill observed in gameplay.
+- Light-blue oxygen bar replaces stamina in its original slot, with directional lung pulses and rounded focus end.
+- Installer preview uses the supplied artwork with the surrounding dark image mat removed.
+- Successful upgrades show the installed version changelog and previous-to-current version; fresh installs and same-version repairs show guidance and GitHub support links instead.
+- Existing radar behavior, settings and calibration preserved.
 
-Test build: underwater transitions, direction pulses and focus shape still need in-game verification.
-This prerelease is not the public stable automatic-update target.
+Candidate build: automated tests verify the state machine and installation scenarios; live oxygen recovery remains to be validated.

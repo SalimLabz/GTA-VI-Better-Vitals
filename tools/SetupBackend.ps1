@@ -12,7 +12,7 @@ try{
     $targetPath=Normal $Target
     if(!$targetPath -or !(Test-Path -LiteralPath (Join-Path $targetPath 'ViceHook.dll') -PathType Leaf)){throw 'Select the exact mods folder containing ViceHook.dll.'}
     $release=Read-Package $Root
-    if($release.version -ne '2.1.4'){throw 'This installer expects the Better Vitals 2.1.4 package.'}
+    if($release.version -ne '2.1.5'){throw 'This installer expects the Better Vitals 2.1.5 package.'}
     $info=Inspect $targetPath
     if($info.Conflict){throw 'Unrecognized Better Vitals files found. Nothing was changed.'}
     if(!(Test-InstallVersion $info.Version $release.version)){throw 'A newer unrelated version is already installed. No files changed.'}
@@ -30,6 +30,10 @@ try{
     $heartbeat=Get-Heartbeat $info
     $info=Inspect $targetPath
     if($info.Conflict -or $info.Version -ne $prior){throw 'Installation changed during verification. Try again.'}
+    $kind='FRESH';$priorLabel=''
+    if($info.Owned -and (Test-Path -LiteralPath $info.Asi -PathType Leaf)){
+        if($prior -eq $release.version){$kind='REPAIR'}else{$kind='UPDATE';$priorLabel=$prior}
+    }elseif($info.Legacy.Count){$kind='UPDATE';$priorLabel='legacy'}
     Step 50
     Apply-Install $info $Root $release $heartbeat
     Step 90
@@ -39,6 +43,7 @@ try{
         try{Set-Content -LiteralPath (Join-Path $after.Assets 'update-notice.txt') -Value "$prior $($release.version)" -Encoding ASCII}catch{}
     }
     Step 100
+    [Console]::WriteLine(('BVINSTALL '+$kind+' '+$priorLabel).Trim())
     [Console]::WriteLine('BVRESULT OK')
     exit 0
 }catch{
