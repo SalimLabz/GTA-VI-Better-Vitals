@@ -780,3 +780,32 @@ impl RankedFocus {
          assert!(g.step(8000,true,Some(false),false,true));
      }
  }
+
+ // Oxygen reads are session-local and normalized from the two complementary
+ // native values. Unknown or invalid data never produces a fabricated meter.
+ pub fn oxygen_ratio(underwater:bool,remaining:Option<f32>,consumed:Option<f32>)->Option<f32>{
+     if !underwater{return None;}
+     let (r,c)=(remaining?,consumed?);
+     let total=r+c;
+     if !r.is_finite()||!c.is_finite()||!total.is_finite()||r<0.||c<0.||total<=0.||total>100000.{return None;}
+     Some((r/total).clamp(0.,1.))
+ }
+ pub fn toggle_enabled(settings:&str)->bool{
+     !settings.lines().any(|l|l.trim().eq_ignore_ascii_case("hud_toggle_key=0"))
+ }
+ #[cfg(test)]
+ mod oxygen_tests {
+     use super::*;
+     #[test]fn normal_dive_and_surface(){
+         assert_eq!(oxygen_ratio(true,Some(20.),Some(0.)),Some(1.));
+         assert_eq!(oxygen_ratio(true,Some(10.),Some(10.)),Some(0.5));
+         assert_eq!(oxygen_ratio(true,Some(0.),Some(20.)),Some(0.));
+         assert_eq!(oxygen_ratio(false,Some(20.),Some(0.)),None);
+     }
+     #[test]fn invalid_and_unknown(){
+         for (r,c) in [(None,Some(0.)),(Some(0.),Some(0.)),(Some(-1.),Some(10.)),(Some(f32::NAN),Some(10.))]{
+             assert_eq!(oxygen_ratio(true,r,c),None);
+         }
+     }
+     #[test]fn optional_toggle(){assert!(toggle_enabled("heartbeat=1"));assert!(!toggle_enabled("heartbeat=1\r\nhud_toggle_key=0\r\n"));}
+ }

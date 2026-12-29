@@ -12,7 +12,7 @@ try{
     $targetPath=Normal $Target
     if(!$targetPath -or !(Test-Path -LiteralPath (Join-Path $targetPath 'ViceHook.dll') -PathType Leaf)){throw 'Select the exact mods folder containing ViceHook.dll.'}
     $release=Read-Package $Root
-    if($release.version -ne '2.1.2'){throw 'This installer expects the Better Vitals 2.1.2 package.'}
+    if($release.version -ne '2.1.3'){throw 'This installer expects the Better Vitals 2.1.3 package.'}
     $info=Inspect $targetPath
     if($info.Conflict){throw 'Unrecognized Better Vitals files found. Nothing was changed.'}
     if(!(Test-InstallVersion $info.Version $release.version)){throw 'A newer unrelated version is already installed. No files changed.'}
