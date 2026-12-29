@@ -790,6 +790,18 @@ impl RankedFocus {
      if !r.is_finite()||!c.is_finite()||!total.is_finite()||r<0.||c<0.||total<=0.||total>100000.{return None;}
      Some((r/total).clamp(0.,1.))
  }
+ /// Track oxygen separately from stamina; a surfaced or invalid sample clears all pulse history.
+ #[derive(Clone,Copy,Debug,Default)]
+ pub struct OxygenMeter { gauge:Gauge }
+ impl OxygenMeter {
+     pub fn update(&mut self,ratio:Option<f32>,now:u64){
+         if let Some(v)=ratio.filter(|v|v.is_finite()&&(0. ..=1.).contains(v)){
+             self.gauge.update(Some(v),Some(1.),1.,now);
+         }else{*self=Self::default();}
+     }
+     pub fn ratio(&self)->Option<f32>{self.gauge.known.then_some(self.gauge.fill)}
+     pub fn icon(&self,now:u64)->(i8,f32){self.gauge.icon(now)}
+ }
  pub fn toggle_enabled(settings:&str)->bool{
      !settings.lines().any(|l|l.trim().eq_ignore_ascii_case("hud_toggle_key=0"))
  }
@@ -807,5 +819,16 @@ impl RankedFocus {
              assert_eq!(oxygen_ratio(true,r,c),None);
          }
      }
+     #[test]fn oxygen_slot_and_pulse_direction(){
+         let mut o=OxygenMeter::default();
+         assert_eq!(o.ratio(),None);
+         o.update(Some(1.),100);assert_eq!(o.ratio(),Some(1.));assert_eq!(o.icon(100).1,0.);
+         o.update(Some(0.7),250);assert_eq!(o.icon(250).0,-1);assert!(o.icon(250).1>0.);
+         o.update(Some(0.8),400);assert_eq!(o.icon(400).0,1);assert!(o.icon(400).1>0.);
+         o.update(None,550);assert_eq!(o.ratio(),None);assert_eq!(o.icon(550).1,0.);
+         o.update(Some(0.9),600);assert_eq!(o.icon(600).1,0.);
+         o.update(Some(0.),750);assert_eq!(o.ratio(),Some(0.));
+     }
      #[test]fn optional_toggle(){assert!(toggle_enabled("heartbeat=1"));assert!(!toggle_enabled("heartbeat=1\r\nhud_toggle_key=0\r\n"));}
  }
+

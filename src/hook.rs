@@ -56,7 +56,7 @@ impl Api{
  fn message(&self,msg:&str){if let Ok(c)=CString::new(msg){(self.log)(c.as_ptr());}}
 }
 fn directory()->Option<PathBuf>{let mut b=[0u16;32768];let n=unsafe{GetModuleFileNameW(MODULE.load(O::Relaxed)as Module,b.as_mut_ptr(),b.len()as u32)}as usize;if n==0||n>=b.len(){return None}Some(PathBuf::from(String::from_utf16_lossy(&b[..n])).parent()?.join("BetterVitals"))}
-const ASSETS:[&str;62]=["base","critical_fill","critical_icon","loss","notch","critical_join","loss_full","loss_join","boost_flash","boost_flash_join",
+const ASSETS:[&str;65]=["base","critical_fill","critical_icon","loss","notch","critical_join","loss_full","loss_join","boost_flash","boost_flash_join",
  "health_icon","health_fill","health_join","health_bonus","health_bonus_join","health_loss_icon","health_gain_icon",
  "stamina_icon","stamina_fill","stamina_join","stamina_bonus","stamina_bonus_join","stamina_loss_icon","stamina_gain_icon",
  "focus_icon","focus_fill","focus_join","focus_bonus","focus_bonus_join","focus_loss_icon","focus_gain_icon","armor_track","armor_fill",
@@ -64,21 +64,31 @@ const ASSETS:[&str;62]=["base","critical_fill","critical_icon","loss","notch","c
  "gold_stamina_icon","gold_stamina_fill","gold_stamina_join","gold_stamina_bonus","gold_stamina_bonus_join","gold_stamina_gain_icon",
  "gold_focus_icon","gold_focus_fill","gold_focus_join","gold_focus_bonus","gold_focus_bonus_join","gold_focus_gain_icon",
  "armor_left","armor_body","armor_right",
- "health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right","oxygen_fill","oxygen_icon"];
-struct Art([i32;62],RefCell<Vec<Draw>>);
+ "health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right","oxygen_fill","oxygen_icon","oxygen_loss_icon","oxygen_gain_icon","focus_flash_right"];
+struct Art([i32;65],RefCell<Vec<Draw>>);
 impl Art{
- fn load(a:&Api)->Option<Self>{let mut ids=[0;62];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}(a.preload)(ids.as_ptr(),62);Some(Self(ids,RefCell::new(Vec::with_capacity(64))))}
- #[inline] fn draw(&self,_a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=59){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{self.1.borrow_mut().push(Draw{id:id as u32,x,y,w,h,alpha});}}
- fn cap(&self,a:&Api,body:usize,cap:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let r=w.min(2.);self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);}
- fn frame(&self,a:&Api,g:&[Gauge;3],d:&Damage,armor:&Armor,oxygen:Option<f32>,now:u64,hud_alpha:f32,beat:Option<u64>,theme:ThemeVisual){
+ fn load(a:&Api)->Option<Self>{let mut ids=[0;65];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}(a.preload)(ids.as_ptr(),65);Some(Self(ids,RefCell::new(Vec::with_capacity(64))))}
+ #[inline] fn draw(&self,_a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=60){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{self.1.borrow_mut().push(Draw{id:id as u32,x,y,w,h,alpha});}}
+ fn cap(&self,a:&Api,body:usize,cap:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let r=w.min(if matches!(cap,27|48|59|64){3.5}else{2.});self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);}
+ fn frame(&self,a:&Api,g:&[Gauge;3],d:&Damage,armor:&Armor,oxygen:&OxygenMeter,now:u64,hud_alpha:f32,beat:Option<u64>,theme:ThemeVisual){
   self.1.borrow_mut().clear();
-  let (shift,armor_y,armor_h)=armor_layout(armor.opacity.max(if oxygen.is_some(){1.}else{0.}));
+  let (shift,armor_y,armor_h)=armor_layout(armor.opacity);
   let fill_y=1056.-shift;
   let icon_y=1055.-shift;
   let alpha=hud_alpha*theme.flash;
   self.draw(a,0,34.,1054.-shift,299.,21.,hud_alpha);
   for i in 0..3{
    let (x,w)=[(35.,119.),(154.,89.),(243.,89.)][i];
+   if i==1{
+    if let Some(r)=oxygen.ratio(){
+     self.draw(a,60,x,fill_y,w*r,17.,hud_alpha);
+     let cx=x+w*0.5-9.5;
+     self.draw(a,61,cx,icon_y,19.,19.,hud_alpha);
+     let (dir,f)=oxygen.icon(now);
+     self.draw(a,if dir<0{62}else{63},cx,icon_y,19.,19.,hud_alpha*f);
+     continue;
+    }
+   }
    let normal=10+7*i;let gold=33+6*i;
    let j=if theme.gold&&theme.sweep>=1.{gold}else{normal};
    let v=if i==0{d.visual}else{g[i].fill};let split=g[i].split;let trail=i==0&&g[i].known&&(d.ghost-v)*w>0.35;
@@ -101,16 +111,16 @@ impl Art{
       let bx=x+w*split;let bw=w*(v-split);
       let gp=w*(wipe-split).max(0.);
       self.draw(a,gold+4,bx,fill_y,gp,17.,alpha);
-      if bonus_flat_end(v,trail){self.draw(a,normal+4,bx+gp,fill_y,bw-gp,17.,alpha);}
+      if bonus_flat_end(v,trail)&&(i!=2||trail){self.draw(a,normal+4,bx+gp,fill_y,bw-gp,17.,alpha);}
       else{self.cap(a,normal+4,normal+3,bx+gp,fill_y,bw-gp,17.,alpha);}
      }
     }else if v>split {
      self.draw(a,j+2,x,fill_y,w*split,17.,alpha);let bx=x+w*split;let bw=w*(v-split);
-     if bonus_flat_end(v,trail){self.draw(a,j+4,bx,fill_y,bw,17.,alpha);}else{self.cap(a,j+4,j+3,bx,fill_y,bw,17.,alpha);}
+     if bonus_flat_end(v,trail)&&(i!=2||trail){self.draw(a,j+4,bx,fill_y,bw,17.,alpha);}else{self.cap(a,j+4,j+3,bx,fill_y,bw,17.,alpha);}
     }else{self.draw(a,j+if trail{2}else{1},x,fill_y,w*v,17.,alpha);}
     if v>split {
      let bx=x+w*split;let bw=w*(v-split);let f=g[i].bonus(now)*alpha;
-     if bonus_flat_end(v,trail){self.draw(a,9,bx,fill_y,bw,17.,f);}else{self.cap(a,9,8,bx,fill_y,bw,17.,f);}
+     if bonus_flat_end(v,trail)&&(i!=2||trail){self.draw(a,9,bx,fill_y,bw,17.,f);}else{self.cap(a,9,if i==2{64}else{8},bx,fill_y,bw,17.,f);}
     }
    }
    let warning=if i==0&&g[i].known&&g[i].ratio>0.&&g[i].ratio<=0.2 {beat.map(|b|pulse((now-b+1150)%1200,1200))}else{None};
@@ -134,11 +144,6 @@ impl Art{
     self.draw(a,52,x+2.,y,w-4.,h,aa);
     self.draw(a,53,x+w-2.,y,2.,h,aa);
    }
-  }
-  if let Some(r)=oxygen {
-   self.draw(a,31,154.5,1073.,178.,6.,hud_alpha);
-   self.draw(a,60,155.5,1074.,176.*r,4.,hud_alpha);
-   self.draw(a,61,239.5,1072.,8.,8.,hud_alpha);
   }
  }
  fn replay(&self,a:&Api,alpha:f32){
@@ -397,11 +402,11 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.1.3 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.1.4 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
- let mut armor_probe=ArmorProbe::default();let mut oxygen=None;let mut next_oxygen=0;let mut oxygen_supported=[UNDERWATER,BREATH_REMAINING,BREATH_CONSUMED].into_iter().all(|id|(a.exists)(id)!=0);let mut oxygen_diag=0;let mut oxygen_diag_next=0;let mut oxygen_was=false;
+ let mut armor_probe=ArmorProbe::default();let mut oxygen=OxygenMeter::default();let mut next_oxygen=0;let mut oxygen_supported=[UNDERWATER,BREATH_REMAINING,BREATH_CONSUMED].into_iter().all(|id|(a.exists)(id)!=0);let mut oxygen_diag=0;let mut oxygen_diag_next=0;let mut oxygen_was=false;
  a.message(&format!("Better Vitals Armor: native availability total_and_max={}",armor_supported));
  a.message(&format!("Better Vitals Adrenaline: native availability {:?}",adrenaline_supported));
  let diag=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="radar_diagnostic=0")).unwrap_or(true);let mut previous_ui=None;let mut diag_count=0;let mut diag_next=0;let mut focus_diag=None;
@@ -418,7 +423,7 @@ extern "C" fn run(){
   let tick_start=Instant::now();
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
   let keys=KEYS.swap(0,O::Relaxed);
-  if keys&1!=0{cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;max=[None;2];health_session=HealthSession::default();next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=None;next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
+  if keys&1!=0{cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;max=[None;2];health_session=HealthSession::default();next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=OxygenMeter::default();next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
   if keys&4!=0{confirm_until=now+1500;}
   if !active{if let Some(r)=&renderer{r.publish(0,&[]);}if let Some(r)=&mut legacy_radar{r.tick(now);}if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
@@ -427,7 +432,7 @@ extern "C" fn run(){
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
-   if new!=p||!good{if !startup.ready(){loading=None;next_loading=0;}confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=None;next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();reveal=Reveal::default();max=[None;2];health_session=HealthSession::default();next_max=0;next_sample=0;}
+   if new!=p||!good{if !startup.ready(){loading=None;next_loading=0;}confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=OxygenMeter::default();next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();reveal=Reveal::default();max=[None;2];health_session=HealthSession::default();next_max=0;next_sample=0;}
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
    cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
   }
@@ -522,10 +527,10 @@ extern "C" fn run(){
    next_oxygen=now+150;let t=Instant::now();
    let underwater=a.boolean(UNDERWATER,&p);
    let (r,c)=if underwater==Some(true){(a.f(BREATH_REMAINING,&p),a.f(BREATH_CONSUMED,&p))}else{(None,None)};
-   oxygen=oxygen_ratio(underwater==Some(true),r,c);
-   if t.elapsed().as_micros()>5000{oxygen_supported=false;oxygen=None;a.message("BV oxygen: slow read; disabled until restart");}
+   oxygen.update(oxygen_ratio(underwater==Some(true),r,c),now);
+   if t.elapsed().as_micros()>5000{oxygen_supported=false;oxygen=OxygenMeter::default();a.message("BV oxygen: slow read; disabled until restart");}
    if oxygen_diag<60&&((underwater==Some(true)&&(now>=oxygen_diag_next||!oxygen_was))||(oxygen_was&&underwater!=Some(true))){
-    oxygen_diag+=1;oxygen_diag_next=now+1000;a.message(&format!("BV oxygen: underwater={underwater:?} remaining={r:?} consumed={c:?} ratio={oxygen:?}"));
+    oxygen_diag+=1;oxygen_diag_next=now+1000;a.message(&format!("BV oxygen: underwater={underwater:?} remaining={r:?} consumed={c:?} ratio={:?}",oxygen.ratio()));
    }
    oxygen_was=underwater==Some(true);
   }
@@ -542,7 +547,7 @@ extern "C" fn run(){
    
   }else{audio.reset();if gauges[0].known{damage.step(&gauges[0],dt,now);}else{damage=Damage::default();}}
   if started&&gauges[0].known&&valid{
-   art.frame(&a,&gauges,&damage,&armor,oxygen,now,1.,audio.beat,adrenaline.state.visual(now));
+   art.frame(&a,&gauges,&damage,&armor,&oxygen,now,1.,audio.beat,adrenaline.state.visual(now));
    if !external&&drawn{art.replay(&a,alpha);}
   }else{art.1.borrow_mut().clear();}
   if let Some(r)=&renderer{
@@ -598,3 +603,4 @@ mod recovery_2210_tests{
   std::fs::remove_dir_all(root).unwrap();
  }
 }
+
