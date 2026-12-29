@@ -19,6 +19,8 @@ const PLAYER:u64=0x6471F11FF69D8A77;const EXISTS:u64=0xD1F0E9882BD42914;const DE
 const HEALTH:u64=0x158C3F087DC97878;const MAX_HEALTH:u64=0x92E8F3C3EA28A89F;const STAMINA:u64=0x76C5574A88A5E358;const MAX_STAMINA:u64=0x49EC11AA34BD501D;
 const ARMOR_TOTAL:u64=0x6FC6758E4241EB7C;const ARMOR_MAX_ZONE:u64=0x9B2B5774602469A3;
 const INV_ID:u64=0x5C09919CEC2DCB5D;const INV_COUNT:u64=0x0368842118780FA2;const ADRENALINE_ITEM:u64=0x11B52F05;const STAMINA_DEPLETION:u64=0xA65F76A47DA0922A;const STAMINA_RECHARGE:u64=0x09CB540F1897814D;
+const MAX_BASE_HEALTH:u64=0xD02624B2F79FC723; // PED::_GET_PED_MAX_BASE_HEALTH(Entity)->int, ViceHook SDK
+const LOADING_ACTIVE:u64=0x6F9A64F38E2B40A7; // DLC::GET_IS_LOADING_SCREEN_ACTIVE()->BOOL
 const ATTRIBUTE_RANK:u64=0xD6FBF21F5B371DC1;
 const ABILITY:u64=0xA062B76B21937A68;const FOCUS:u64=0xCB46515410D66217;
 const FOV:u64=0x311391AF095691A5;const AIM:u64=0x46F61F889670BA90;const CINEMA:u64=0xCE552407408387F8;const GAME_CAM:u64=0xB7CB1BED799F158E;const FADED:u64=0x20D007B80AB8D37F;const TIMER:u64=0x582C0998B0981713;
@@ -388,7 +390,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.1.0 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.1.1 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -400,13 +402,16 @@ extern "C" fn run(){
  let mut rank_enabled=(a.exists)(ATTRIBUTE_RANK)!=0&&std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="focus_rank=0")).unwrap_or(true);
  let mut native_rank_enabled=(a.exists)(ATTRIBUTE_RANK)!=0;
  let mut rank_diag=None;let mut rank_diag_count=0;
+ let mut health_base_enabled=(a.exists)(MAX_BASE_HEALTH)!=0;let mut health_base=None;
+ let mut loading_enabled=(a.exists)(LOADING_ACTIVE)!=0;let mut loading=None;let mut next_loading=0;let mut startup=StartupGate::default();
+ a.message(&format!("BV health normal native={health_base_enabled}; loading native={loading_enabled}"));
  a.message(&format!("BV Focus: rank-33 capacity reader enabled={rank_enabled}"));
  let mut perf=TickPerf::default();let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;let mut confirm_until=0;
  loop{
   let tick_start=Instant::now();
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
   let keys=KEYS.swap(0,O::Relaxed);
-  if keys&1!=0{cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;max=[None;2];next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
+  if keys&1!=0{cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;max=[None;2];health_base=None;next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
   if keys&4!=0{confirm_until=now+1500;}
   if !active{if let Some(r)=&renderer{r.publish(0,&[]);}if let Some(r)=&mut legacy_radar{r.tick(now);}if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
@@ -415,7 +420,7 @@ extern "C" fn run(){
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
-   if new!=p||!good{confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();reveal=Reveal::default();max=[None;2];next_max=0;next_sample=0;}
+   if new!=p||!good{if !startup.ready(){loading=None;next_loading=0;}confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();armor=Armor::default();armor_probe=ArmorProbe::default();adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();reveal=Reveal::default();max=[None;2];health_base=None;next_max=0;next_sample=0;}
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
    cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
   }
@@ -448,11 +453,23 @@ extern "C" fn run(){
    }){a.message(&msg);}
   }
 
-  let alpha=if visual_radar!=0&&!blocking&&visible{reveal.tracked(wheel||visual_radar==2)}else{reveal.step(hard||!visible,soft,wheel,now)};
+  if !startup.ready()&&valid&&now>=next_loading&&loading_enabled{
+   next_loading=now+250;let t=Instant::now();loading=a.boolean(LOADING_ACTIVE,&[]);
+   if t.elapsed().as_micros()>5000{loading_enabled=false;loading=None;a.message("BV loading native slow; visual startup gate only");}
+  }
+  let was_ready=startup.ready();
+  let started=startup.step(now,valid&&visible&&!blocking&&!wheel,loading,visual_radar==2,!healthy&&visual_radar==0&&!fallback_hidden&&now.saturating_sub(stable_at)>=5000);
+  if started&&!was_ready{a.message("BV startup gate: gameplay HUD confirmed");}
+  let alpha=if !started{0.}else if visual_radar!=0&&!blocking&&visible{reveal.tracked(wheel||visual_radar==2)}else{reveal.step(hard||!visible,soft,wheel,now)};
   let vitals_start=Instant::now();
-  if now>=next_sample&&!hard&&(!soft||wheel)&&visible {
+  if started&&now>=next_sample&&!hard&&(!soft||wheel)&&visible {
    next_sample=now+75;
-   if now>=next_max||(native_rank_enabled&&now>=next_native_rank){next_max=now+150;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];}
+   if now>=next_max||(native_rank_enabled&&now>=next_native_rank){next_max=now+150;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];
+    health_base=None;
+    if health_base_enabled{let t=Instant::now();health_base=a.i(MAX_BASE_HEALTH,&p);
+     if t.elapsed().as_micros()>5000{health_base_enabled=false;health_base=None;a.message("BV health normal native slow; legacy calibration fallback");}
+    }
+   }
    if native_rank_enabled&&now>=next_native_rank{
     next_native_rank=now+300;
     for (i,attribute) in [30u64,31].into_iter().enumerate(){
@@ -478,6 +495,7 @@ extern "C" fn run(){
    if confirm{if let Some(v)=focus{ranked.confirm(v);}}
    // Do not write inferred rank capacity into the old fallback calibration.
    let mut bases=cal.bases(model,max,if ranked.capacity().is_none()||confirm{focus}else{None},adrenaline.state.gold,confirm,now,native_ranks,focus_boost);
+   bases[0]=normal_health_cap(health_base,max[0],bases[0]);cal.last[0]=bases[0];
    if let Some(cap)=ranked.capacity(){bases[2]=cap;}
    if confirm {confirm_until=0;a.message(&format!("BV focus calibration model={model} raw={focus:?} base={}",bases[2]));}
    if diag&&diag_count<240&&focus_diag!=Some((model,bases[2])){focus_diag=Some((model,bases[2]));a.message(&format!("BV focus model={model} raw={focus:?} base={}",bases[2]));diag_count+=1;}
@@ -490,7 +508,7 @@ extern "C" fn run(){
    let fills=[gauges[0].fill,gauges[1].fill,gauges[2].fill];
    if diag&&rank_diag_count<120&&rank_diag!=Some((model,ranked.rank,max,bases,native_ranks,gauges.map(|g|g.split))){
     rank_diag=Some((model,ranked.rank,max,bases,native_ranks,gauges.map(|g|g.split)));rank_diag_count+=1;
-    a.message(&format!("BV vitals model={model} special_max_rank={:?} rank_capacity={:?} raw={values:?} native_max={max:?} base={bases:?} fill={fills:?} splits={:?} native_ranks={native_ranks:?} boost={}",ranked.rank,ranked.capacity(),gauges.map(|g|g.split),adrenaline.state.gold));
+    a.message(&format!("BV vitals model={model} special_max_rank={:?} rank_capacity={:?} raw={values:?} native_max={max:?} native_health_base={health_base:?} base={bases:?} fill={fills:?} splits={:?} native_ranks={native_ranks:?} boost={}",ranked.rank,ranked.capacity(),gauges.map(|g|g.split),adrenaline.state.gold));
    }
    survey.vitals(now,model,values,max,bases,fills,adrenaline.state.gold,survey_context,ranked.rank,ranked.capacity());
   }
@@ -506,12 +524,12 @@ extern "C" fn run(){
    damage.step(&gauges[0],dt,now);audio.step(gauges[0].ratio,now);
    
   }else{audio.reset();if gauges[0].known{damage.step(&gauges[0],dt,now);}else{damage=Damage::default();}}
-  if gauges[0].known&&valid{
+  if started&&gauges[0].known&&valid{
    art.frame(&a,&gauges,&damage,&armor,now,1.,audio.beat,adrenaline.state.visual(now));
    if !external&&drawn{art.replay(&a,alpha);}
   }else{art.1.borrow_mut().clear();}
   if let Some(r)=&renderer{
-   let flags=render_link::ON|(if blocking||!visible{render_link::HARD}else{0})|(if fallback_hidden{render_link::SOFT}else{0})|(if wheel{render_link::WHEEL}else{0})|(if external{render_link::EXTERNAL}else{0});
+   let flags=render_link::ON|(if !started||blocking||!visible{render_link::HARD}else{0})|(if fallback_hidden{render_link::SOFT}else{0})|(if wheel{render_link::WHEEL}else{0})|(if external{render_link::EXTERNAL}else{0});
    r.publish(flags,&art.1.borrow());
   }
   if notice.as_mut().is_some_and(|n|n.draw(&a,now,drawn&&!hard&&!soft&&visible)){notice=None;}

@@ -655,3 +655,79 @@ impl RankedFocus {
    eq(d.visual,1.);eq(d.ghost,1.);
  }
 }
+
+ // The native normal health cap is independent from stored calibration.
+ // Reject incoherent readings; fallback retains the old compatibility behavior.
+ pub fn normal_health_cap(native_base:Option<f32>,total:Option<f32>,fallback:f32)->f32{
+     if let (Some(b),Some(t))=(native_base,total){
+         if b.is_finite()&&t.is_finite()&&b>0.&&t>0.&&b<=t+0.01 {return b.min(t);}
+     }
+     fallback
+ }
+ #[derive(Default)]
+ pub struct StartupGate {ready:bool,since:Option<u64>}
+ impl StartupGate {
+     pub fn ready(&self)->bool{self.ready}
+     pub fn step(&mut self,now:u64,valid:bool,loading:Option<bool>,radar:bool,fallback:bool)->bool{
+         if self.ready{return true;}
+         // Never let an active loading screen pass, even with a false radar hit.
+         // Without a visual radar, the fallback requires a positive loading-clear read.
+         if !valid||loading==Some(true)||!(radar||(fallback&&loading==Some(false))){
+             self.since=None;return false;
+         }
+         let start=*self.since.get_or_insert(now);
+         if now.saturating_sub(start)>=if radar{350}else{1000}{self.ready=true;}
+         self.ready
+     }
+ }
+ #[cfg(test)]
+ mod health_and_startup_regressions {
+     use super::*;
+     #[test] fn reported_phantom_health_bonus() {
+         let mut g=Gauge::default();
+         g.update(Some(50.),Some(50.),normal_health_cap(Some(50.),Some(50.),12.),0);
+         assert_eq!(g.split,1.);assert_eq!(g.fill,1.);
+     }
+     #[test] fn actual_health_bonus_retained_while_draining_and_after_expiry(){
+         let mut g=Gauge::default();
+         for (n,v) in [75.,50.,23.,75.].into_iter().enumerate(){
+             g.update(Some(v),Some(75.),normal_health_cap(Some(50.),Some(75.),12.),n as u64);
+             assert!((g.split-2./3.).abs()<0.0001);assert!((g.fill-v/75.).abs()<0.0001);
+         }
+         g.update(Some(50.),Some(50.),normal_health_cap(Some(50.),Some(50.),12.),10);
+         assert_eq!(g.split,1.);
+     }
+     #[test] fn normal_cap_changes_even_at_same_rank_and_different_character() {
+         assert_eq!(normal_health_cap(Some(50.),Some(50.),12.),50.);
+         assert_eq!(normal_health_cap(Some(25.),Some(25.),50.),25.);
+         assert_eq!(normal_health_cap(Some(60.),Some(60.),25.),60.);
+     }
+     #[test] fn invalid_native_cap_preserves_compatibility() {
+         for v in [None,Some(0.),Some(f32::NAN),Some(100.)]{
+             assert_eq!(normal_health_cap(v,Some(50.),25.),25.);
+         }
+         assert_eq!(normal_health_cap(Some(50.),None,25.),25.);
+     }
+     #[test] fn loading_blocks_radar_false_positive(){
+         let mut g=StartupGate::default();
+         assert!(!g.step(18000,true,Some(true),true,false));
+         assert!(!g.step(22000,true,Some(true),true,false));
+         assert!(!g.step(30000,true,Some(false),false,false));
+         assert!(!g.step(34000,true,Some(false),true,false));
+         assert!(g.step(34350,true,Some(false),true,false));
+         // After startup, radio/wheel/dialogue logic remains in charge.
+         assert!(g.step(35000,true,None,false,false));
+     }
+     #[test] fn startup_requires_stable_visual_evidence_or_confirmed_fallback(){
+         let mut g=StartupGate::default();
+         assert!(!g.step(1,true,None,true,false));
+         assert!(!g.step(100,true,None,false,false));
+         assert!(!g.step(200,true,None,true,false));
+         assert!(!g.step(549,true,None,true,false));
+         assert!(g.step(550,true,None,true,false));
+         let mut g=StartupGate::default();
+         assert!(!g.step(6000,true,None,false,true));
+         assert!(!g.step(7000,true,Some(false),false,true));
+         assert!(g.step(8000,true,Some(false),false,true));
+     }
+ }
