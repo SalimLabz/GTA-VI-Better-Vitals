@@ -656,13 +656,42 @@ impl RankedFocus {
  }
 }
 
- // The native normal health cap is independent from stored calibration.
- // Reject incoherent readings; fallback retains the old compatibility behavior.
- pub fn normal_health_cap(native_base:Option<f32>,total:Option<f32>,fallback:f32)->f32{
-     if let (Some(b),Some(t))=(native_base,total){
-         if b.is_finite()&&t.is_finite()&&b>0.&&t>0.&&b<=t+0.01 {return b.min(t);}
+ /// Track normal health from an observed session, never from a saved lower
+ /// value or the ambiguous per-ped base native. Rank transitions
+ /// distinguish progression where possible; uninterrupted same-rank capacity
+ /// increases are treated as temporary reserve after a short confirmation.
+ #[derive(Default)]
+ pub struct HealthSession {
+     normal:Option<f32>, rank:Option<i32>,
+     pending:Option<(f32,u64)>, boosted:bool,
+ }
+ impl HealthSession {
+     pub fn update(&mut self,total:Option<f32>,rank:Option<i32>,explicit_boost:bool,now:u64)->Option<f32>{
+         let t=total.filter(|v|v.is_finite()&&*v>0.&&*v<10000.)?;
+         let r=rank.filter(|r|(0..=100).contains(r));
+         let rank_changed=matches!((self.rank,r),(Some(old),Some(new)) if old!=new);
+         if r.is_some(){self.rank=r;}
+         let Some(base)=self.normal else {
+             self.normal=Some(t); return Some(t);
+         };
+         // A real cap decrease back to normal, or normal progression evidence,
+         // establishes a new normal. A consumed adrenaline dose can override
+         // otherwise ambiguous progression evidence while the effect is active.
+         if t<=base+0.01 || (!explicit_boost && rank_changed){
+             self.normal=Some(t); self.pending=None; self.boosted=false;
+             return Some(t);
+         }
+         if self.boosted || explicit_boost {
+             self.boosted=true; self.pending=None; return Some(base);
+         }
+         // The max and rank have different sampling cadences. Allow 450ms for
+         // a rank update before treating a stable new cap as a reserve.
+         let (candidate,since)=*self.pending.get_or_insert((t,now));
+         if (candidate-t).abs()>0.01 {self.pending=Some((t,now));return Some(t);}
+         if now.saturating_sub(since)>=450 {
+             self.boosted=true;self.pending=None;Some(base)
+         }else{Some(t)}
      }
-     fallback
  }
  #[derive(Default)]
  pub struct StartupGate {ready:bool,since:Option<u64>}
@@ -683,30 +712,50 @@ impl RankedFocus {
  #[cfg(test)]
  mod health_and_startup_regressions {
      use super::*;
-     #[test] fn reported_phantom_health_bonus() {
-         let mut g=Gauge::default();
-         g.update(Some(50.),Some(50.),normal_health_cap(Some(50.),Some(50.),12.),0);
-         assert_eq!(g.split,1.);assert_eq!(g.fill,1.);
+
+     #[test] fn reported_phantom_health_bonus_startup_50(){
+         let mut h=HealthSession::default();let mut g=Gauge::default();
+         for now in [0,500,5000,60000]{
+             let base=h.update(Some(50.),Some(25),false,now).unwrap();
+             g.update(Some(50.),Some(50.),base,now);
+             assert_eq!(g.split,1.);assert_eq!(g.fill,1.);
+         }
      }
      #[test] fn actual_health_bonus_retained_while_draining_and_after_expiry(){
-         let mut g=Gauge::default();
-         for (n,v) in [75.,50.,23.,75.].into_iter().enumerate(){
-             g.update(Some(v),Some(75.),normal_health_cap(Some(50.),Some(75.),12.),n as u64);
-             assert!((g.split-2./3.).abs()<0.0001);assert!((g.fill-v/75.).abs()<0.0001);
+         let mut h=HealthSession::default();let mut g=Gauge::default();
+         h.update(Some(50.),Some(25),false,0);
+         assert_eq!(h.update(Some(100.),Some(25),false,100),Some(100.));
+         for (n,v) in [100.,50.,23.,100.].into_iter().enumerate(){
+             let now=600+n as u64;
+             let b=h.update(Some(100.),Some(25),false,now).unwrap();
+             g.update(Some(v),Some(100.),b,now);
+             assert!((g.split-0.5).abs()<0.0001);assert!((g.fill-v/100.).abs()<0.0001);
          }
-         g.update(Some(50.),Some(50.),normal_health_cap(Some(50.),Some(50.),12.),10);
-         assert_eq!(g.split,1.);
+         let b=h.update(Some(50.),Some(25),false,1000).unwrap();
+         g.update(Some(50.),Some(50.),b,1000);assert_eq!(g.split,1.);
      }
-     #[test] fn normal_cap_changes_even_at_same_rank_and_different_character() {
-         assert_eq!(normal_health_cap(Some(50.),Some(50.),12.),50.);
-         assert_eq!(normal_health_cap(Some(25.),Some(25.),50.),25.);
-         assert_eq!(normal_health_cap(Some(60.),Some(60.),25.),60.);
+     #[test] fn progression_is_not_bonus_even_if_rank_arrives_late(){
+         let mut h=HealthSession::default();
+         assert_eq!(h.update(Some(25.),Some(25),false,0),Some(25.));
+         assert_eq!(h.update(Some(50.),Some(25),false,100),Some(50.));
+         assert_eq!(h.update(Some(50.),Some(50),false,300),Some(50.));
+         assert_eq!(h.update(Some(50.),Some(50),false,1000),Some(50.));
+         assert_eq!(h.update(Some(60.),Some(75),false,1200),Some(60.));
+         assert_eq!(h.update(Some(60.),Some(75),false,1800),Some(60.));
      }
-     #[test] fn invalid_native_cap_preserves_compatibility() {
-         for v in [None,Some(0.),Some(f32::NAN),Some(100.)]{
-             assert_eq!(normal_health_cap(v,Some(50.),25.),25.);
-         }
-         assert_eq!(normal_health_cap(Some(50.),None,25.),25.);
+     #[test] fn explicit_adrenaline_and_invalid_native_values(){
+         let mut h=HealthSession::default();
+         assert_eq!(h.update(None,None,false,0),None);
+         assert_eq!(h.update(Some(50.),Some(25),false,100),Some(50.));
+         assert_eq!(h.update(Some(75.),Some(25),true,200),Some(50.));
+         assert_eq!(h.update(Some(75.),Some(25),false,500),Some(50.));
+         assert_eq!(h.update(Some(50.),Some(25),false,1000),Some(50.));
+     }
+     #[test] fn new_character_starts_with_own_normal_capacity(){
+         let mut j=HealthSession::default();let mut l=HealthSession::default();
+         j.update(Some(50.),Some(25),false,0);
+         assert_eq!(j.update(Some(75.),Some(25),true,500),Some(50.));
+         assert_eq!(l.update(Some(25.),Some(25),false,600),Some(25.));
      }
      #[test] fn loading_blocks_radar_false_positive(){
          let mut g=StartupGate::default();
