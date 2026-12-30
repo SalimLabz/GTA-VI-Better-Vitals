@@ -39,3 +39,31 @@ jobs:
       - name: Validate textures and renderer
         shell: pwsh
         run: ./tools/Test-Hud-217.ps1
+      - name: Stage HUD test build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = @(Get-ChildItem -LiteralPath 'seed' -Filter 'release.json' -Recurse -File)
+          if ($manifest.Count -ne 1) { throw 'Expected a single release manifest.' }
+          $art = Join-Path $manifest[0].Directory.FullName 'payload/BetterVitals'
+          $compiled = (Resolve-Path 'target/x86_64-pc-windows-msvc/release').Path
+          $out = New-Item -ItemType Directory -Path 'hud-test/BetterVitals' -Force
+          Copy-Item -LiteralPath (Join-Path $compiled 'better_vitals.dll') -Destination 'hud-test/BetterVitals.asi'
+          Copy-Item -LiteralPath (Join-Path $compiled 'radar_reader.exe') -Destination $out.FullName
+          Copy-Item -LiteralPath (Join-Path $compiled 'radar_renderer.exe') -Destination $out.FullName
+          $artwork = @(Get-ChildItem -LiteralPath $art -Filter '*.png' -File)
+          if ($artwork.Count -lt 75) { throw 'Incomplete artwork.' }
+          $artwork | Copy-Item -Destination $out.FullName
+          $heartbeat = Join-Path $art 'heartbeat.wav'
+          if (Test-Path -LiteralPath $heartbeat) { Copy-Item -LiteralPath $heartbeat -Destination $out.FullName }
+          $files = @(Get-ChildItem -LiteralPath 'hud-test' -Recurse -File)
+          $base = (Resolve-Path 'hud-test').Path
+          $files | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash, $_.FullName.Substring($base.Length + 1) } | Set-Content -LiteralPath 'hud-test/SHA256SUMS.txt' -Encoding utf8
+          Write-Host ('Prepared ' + $files.Count + ' HUD test files')
+      - name: Upload HUD test archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: Better-Vitals-2.1.7-HUD-Test-Windows-x64
+          path: hud-test/
+          if-no-files-found: error
+          retention-days: 7
