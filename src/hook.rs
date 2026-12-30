@@ -26,9 +26,9 @@ const ABILITY:u64=0xA062B76B21937A68;const FOCUS:u64=0xCB46515410D66217;
 const FOV:u64=0x311391AF095691A5;const AIM:u64=0x46F61F889670BA90;const CINEMA:u64=0xCE552407408387F8;const GAME_CAM:u64=0xB7CB1BED799F158E;const FADED:u64=0x20D007B80AB8D37F;const TIMER:u64=0x582C0998B0981713;
 const ITEM:u64=0x390A1492955C235D;const TASK:u64=0x0742F4121381B7F0;
 const REQUIRED:[u64;10]=[PLAYER,EXISTS,DEAD,MODEL,HEALTH,MAX_HEALTH,STAMINA,MAX_STAMINA,ABILITY,FOCUS];
-static TOGGLE_ENABLED:AtomicU32=AtomicU32::new(1);static MODULE:AtomicUsize=AtomicUsize::new(0);static KEYS:AtomicU32=AtomicU32::new(0);static MENU:AtomicU32=AtomicU32::new(0);static REGISTERED:AtomicU32=AtomicU32::new(0);static SOUND:AtomicU32=AtomicU32::new(0);
+static MODULE:AtomicUsize=AtomicUsize::new(0);static KEYS:AtomicU32=AtomicU32::new(0);static MENU:AtomicU32=AtomicU32::new(0);static REGISTERED:AtomicU32=AtomicU32::new(0);static SOUND:AtomicU32=AtomicU32::new(0);
 static SLOW_OPTIONAL:AtomicU32=AtomicU32::new(0);
-extern "C" fn key(k:u32,_:u16,_:u8,_:i32,_:i32,was:i32,up:i32){if was==0&&up==0{match k{0x21=>{if TOGGLE_ENABLED.load(O::Relaxed)!=0{KEYS.fetch_xor(1,O::Relaxed);}},0x22=>{KEYS.fetch_or(4,O::Relaxed);},0x7B=>{KEYS.fetch_or(8,O::Relaxed);},0x1b|0x4d=>{KEYS.fetch_or(2,O::Relaxed);},_=>{}}}}
+extern "C" fn key(k:u32,_:u16,_:u8,_:i32,_:i32,was:i32,up:i32){if was==0&&up==0{let flags=key_flags(k);if flags!=0{KEYS.fetch_or(flags,O::Relaxed);}}}
 extern "C" fn opened(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(1,O::Relaxed);}
 extern "C" fn closed(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(0,O::Relaxed);}
 #[no_mangle] pub extern "system" fn DllMain(m:Module,reason:u32,_:*mut c_void)->i32 {unsafe{
@@ -399,7 +399,6 @@ extern "C" fn run(){
  let renderer=RenderLink::new(&dir);let mut legacy_radar=if renderer.is_none(){Some(crate::radar_link::RadarLink::new(&dir))}else{None};let mut soft_filter=SoftVisibility::default();let mut prior_radar=0;let mut prior_external=false;
  let settings=std::fs::read_to_string(dir.join("settings.ini")).unwrap_or_default();
  let enabled=!settings.lines().any(|l|l.trim()=="heartbeat=0");
- TOGGLE_ENABLED.store(toggle_enabled(&settings) as u32,O::Relaxed);
  let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut survey=crate::dialogue::DialogueSurvey::new(dir.clone());
  let subtitle_count=unsafe{sym::<extern "C" fn()->i32>(b"hudSubtitleCount\0")};
  // ViceHook current SDK declares 0x6BB86CE0A5ECA795(BOOL), with names differing from the local catalogue.
@@ -410,7 +409,7 @@ extern "C" fn run(){
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
  a.message(if ui.supported(){"GTA VI Better Vitals 2.1.7 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
- let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();
+ let start=Instant::now();let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
  let mut armor_probe=ArmorProbe::default();let mut oxygen=OxygenMeter::default();let mut next_oxygen=0;let mut oxygen_supported=[UNDERWATER,BREATH_REMAINING,BREATH_CONSUMED].into_iter().all(|id|(a.exists)(id)!=0);let mut oxygen_diag=0;let mut oxygen_diag_next=0;let mut oxygen_was=false;
@@ -430,10 +429,8 @@ extern "C" fn run(){
   let tick_start=Instant::now();
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
   let keys=KEYS.swap(0,O::Relaxed);
-  if keys&1!=0{cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;max=[None;2];health_session=HealthSession::default();next_max=0;active=!active;audio.reset();reveal=Reveal::default();gauges=[Gauge::default();3];damage=Damage::default();focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=OxygenMeter::default();next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();next_context=0;next_sample=0;}
   if keys&2!=0{prehide=now+800;}
   if keys&4!=0{confirm_until=now+1500;}
-  if !active{if let Some(r)=&renderer{r.publish(0,&[]);}if let Some(r)=&mut legacy_radar{r.tick(now);}if survey.running(){a.message(&survey.stop(now,"mod_disabled",[false;3]));}(a.wait)(30);continue;}
   let ui_start=Instant::now();ui.tick(now);let ui_us=ui_start.elapsed().as_micros();
   let context_start=Instant::now();
   if now>=next_context {

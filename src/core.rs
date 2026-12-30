@@ -903,8 +903,9 @@ impl RankedFocus {
      pub fn ratio(&self)->Option<f32>{self.gauge.known.then_some(self.gauge.fill)}
      pub fn icon(&self,now:u64)->(i8,f32){self.gauge.icon(now)}
  }
- pub fn toggle_enabled(settings:&str)->bool{
-     !settings.lines().any(|l|l.trim().eq_ignore_ascii_case("hud_toggle_key=0"))
+ // HUD visibility is exclusively driven by gameplay context, not a manual toggle.
+ pub fn key_flags(key:u32)->u32{
+     match key{0x22=>4,0x7B=>8,0x1b|0x4d=>2,_=>0}
  }
  #[cfg(test)]
  mod oxygen_tests {
@@ -958,6 +959,13 @@ impl RankedFocus {
          o.observe(Some(true),Some(0.3),600);
          o.observe(None,None,1350);assert_eq!(o.ratio(),None);
      }
-     #[test]fn optional_toggle(){assert!(toggle_enabled("heartbeat=1"));assert!(!toggle_enabled("heartbeat=1\r\nhud_toggle_key=0\r\n"));}
+     #[test]fn no_manual_hud_toggle(){
+         assert_eq!(key_flags(0x21),0); // Page Up is available to other mods.
+         assert_eq!(key_flags(0x22),4); // Page Down calibration stays.
+         assert_eq!(key_flags(0x7B),8);
+         assert_eq!(key_flags(0x1b),2);
+         assert_eq!(key_flags(0x4d),2);
+         assert!((0..=255).all(|key|key_flags(key)&1==0));
+     }
  }
 
