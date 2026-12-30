@@ -399,16 +399,12 @@ extern "C" fn run(){
  let renderer=RenderLink::new(&dir);let mut legacy_radar=if renderer.is_none(){Some(crate::radar_link::RadarLink::new(&dir))}else{None};let mut soft_filter=SoftVisibility::default();let mut prior_radar=0;let mut prior_external=false;
  let settings=std::fs::read_to_string(dir.join("settings.ini")).unwrap_or_default();
  let enabled=!settings.lines().any(|l|l.trim()=="heartbeat=0");
- let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut survey=crate::dialogue::DialogueSurvey::new(dir.clone());
- let subtitle_count=unsafe{sym::<extern "C" fn()->i32>(b"hudSubtitleCount\0")};
- // ViceHook current SDK declares 0x6BB86CE0A5ECA795(BOOL), with names differing from the local catalogue.
- // Read both documented boolean argument variants; no interpretation or HUD decision.
- let conversation_supported=(a.exists)(0x6BB86CE0A5ECA795)!=0;
+ let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();
  let optional=[FADED,GAME_CAM,CINEMA,TIMER,ITEM,TASK].map(|id|(a.exists)(id)!=0);
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.1.7 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.0 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -424,19 +420,18 @@ extern "C" fn run(){
  let mut loading_enabled=(a.exists)(LOADING_ACTIVE)!=0;let mut loading=None;let mut next_loading=0;let mut startup=StartupGate::default();
  a.message(&format!("BV health session tracking active; loading native={loading_enabled}"));
  a.message(&format!("BV Focus: rank-33 capacity reader enabled={rank_enabled}"));
- let mut perf=TickPerf::default();let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;let mut confirm_until=0;
+ let mut perf=TickPerf::default();let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;
  loop{
   let tick_start=Instant::now();
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
   let keys=KEYS.swap(0,O::Relaxed);
   if keys&2!=0{prehide=now+800;}
-  if keys&4!=0{confirm_until=now+1500;}
   let ui_start=Instant::now();ui.tick(now);let ui_us=ui_start.elapsed().as_micros();
   let context_start=Instant::now();
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
-   if new!=p||!good{if !startup.ready(){loading=None;next_loading=0;}confirm_until=0;p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=OxygenMeter::default();next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();reveal=Reveal::default();max=[None;2];health_session=HealthSession::default();next_max=0;next_sample=0;}
+   if new!=p||!good{if !startup.ready(){loading=None;next_loading=0;}p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=OxygenMeter::default();next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();reveal=Reveal::default();max=[None;2];health_session=HealthSession::default();next_max=0;next_sample=0;}
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
    cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
   }
@@ -454,21 +449,6 @@ extern "C" fn run(){
   if visual_radar==3{wheel=false;hard=blocking;soft=true;}else if !wheel && visual_radar!=0{hard=blocking;soft=visual_radar==1;}
   if diag&&diag_count<240&&now>=diag_next {let current=(ui.observed,blocking,soft,wheel,cx.inspect.active);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} blocking={} generic={} wheel={} item={}",current.0,blocking,soft,wheel,current.4));previous_ui=Some(current);diag_count+=1;diag_next=now+250;}}
   let visible=(a.view)()!=0;
-  let survey_context=[wheel,blocking,soft];
-  let survey_safe=visible&&valid&&MENU.load(O::Relaxed)==0;
-  if survey.running()&&!survey_safe{a.message(&survey.stop(now,"context_lost",survey_context));}
-  if keys&8!=0{
-   if survey_safe&&(subtitle_count.is_some()||conversation_supported){a.message(&survey.press(now,survey_context));}
-   else{a.message("BV dialogue probe: unavailable or game not ready");}
-  }
-  if survey_safe{
-   use crate::dialogue::Signal;
-   if let Some(msg)=survey.tick(now,survey_context,|signal|match signal{
-    Signal::Subtitle=>subtitle_count.and_then(|f|{let v=f();(v>=0).then_some(v as i64)}),
-    Signal::ConversationFalse|Signal::ConversationTrue=>if conversation_supported{a.u(0x6BB86CE0A5ECA795,&[(signal==Signal::ConversationTrue)as u64]).and_then(|v|match v as u32{0=>Some(0),1=>Some(1),_=>None})}else{None}
-   }){a.message(&msg);}
-  }
-
   if !startup.ready()&&valid&&now>=next_loading&&loading_enabled{
    next_loading=now+250;let t=Instant::now();loading=a.boolean(LOADING_ACTIVE,&[]);
    if t.elapsed().as_micros()>5000{loading_enabled=false;loading=None;a.message("BV loading native slow; visual startup gate only");}
@@ -503,13 +483,10 @@ extern "C" fn run(){
    if now.saturating_sub(stable_at)>=5000 {adrenaline.sample(&a,p,now,max,focus,ranked.capacity().unwrap_or(cal.last[2]),adrenaline_supported);}
    let old_bases=cal.last;
    let focus_boost=gauges[2].known&&gauges[2].split<0.999;
-   let confirm=confirm_until>now&&focus.is_some_and(|v|v>0.01)&&!adrenaline.state.gold&&now>=cal.blocked_until;
-   if confirm{if let Some(v)=focus{ranked.confirm(v);}}
    // Do not write inferred rank capacity into the old fallback calibration.
-   let mut bases=cal.bases(model,max,if ranked.capacity().is_none()||confirm{focus}else{None},adrenaline.state.gold,confirm,now,native_ranks,focus_boost);
+   let mut bases=cal.bases(model,max,if ranked.capacity().is_none(){focus}else{None},adrenaline.state.gold,false,now,native_ranks,focus_boost);
    bases[0]=health_session.update(max[0],native_ranks[0],adrenaline.state.gold,now).unwrap_or(0.);cal.last[0]=bases[0];
    if let Some(cap)=ranked.capacity(){bases[2]=cap;}
-   if confirm {confirm_until=0;a.message(&format!("BV focus calibration model={model} raw={focus:?} base={}",bases[2]));}
    if diag&&diag_count<240&&focus_diag!=Some((model,bases[2])){focus_diag=Some((model,bases[2]));a.message(&format!("BV focus model={model} raw={focus:?} base={}",bases[2]));diag_count+=1;}
    if old_bases[0]!=bases[0]{damage=Damage::default();}
    let values=[a.i(HEALTH,&p),a.f(STAMINA,&p),focus];
@@ -525,7 +502,6 @@ extern "C" fn run(){
     rank_diag=Some((model,ranked.rank,max,bases,native_ranks,gauges.map(|g|g.split)));rank_diag_count+=1;
     a.message(&format!("BV vitals model={model} special_max_rank={:?} rank_capacity={:?} raw={values:?} native_max={max:?} base={bases:?} fill={fills:?} splits={:?} native_ranks={native_ranks:?} boost={}",ranked.rank,ranked.capacity(),gauges.map(|g|g.split),adrenaline.state.gold));
    }
-   survey.vitals(now,model,values,max,bases,fills,adrenaline.state.gold,survey_context,ranked.rank,ranked.capacity());
   }
   if oxygen_supported&&started&&valid&&visible&&!hard&&(!soft||wheel)&&now>=next_oxygen{
    next_oxygen=now+150;let t=Instant::now();

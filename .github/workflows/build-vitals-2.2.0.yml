@@ -1,0 +1,104 @@
+name: Build BetterVitals 2.2.0
+on:
+  push:
+    branches: [build-bettervitals-220-release]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test and compile Windows x64
+        shell: pwsh
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --offline --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --offline --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile independent Windows HUD renderer
+        shell: pwsh
+        run: |
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $source=(Resolve-Path -LiteralPath 'tools\RadarRenderer.cs').Path
+          $out=Join-Path (Resolve-Path -LiteralPath 'target\x86_64-pc-windows-msvc\release').Path 'radar_renderer.exe'
+          & $csc /nologo /target:winexe /platform:x64 /unsafe /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$out" $source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile graphical Windows installer
+        shell: pwsh
+        run: |
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $refs=Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8'
+          $out=Join-Path (Resolve-Path 'target/x86_64-pc-windows-msvc/release').Path 'setup.exe'
+          $args=@('/nologo','/target:winexe','/codepage:65001','/platform:x64','/optimize+',"/out:$out")
+          foreach($name in @('PresentationFramework','PresentationCore','WindowsBase','System.Xaml')){$args+=("/r:"+ (Join-Path $refs "$name.dll"))}
+          $backend=(Resolve-Path 'tools\SetupBackend.ps1').Path
+          $manager=(Resolve-Path 'tools\Manager-220.ps1').Path
+          $source=(Resolve-Path 'tools\Setup.cs').Path
+          $ico=Join-Path $env:RUNNER_TEMP 'BV.ico'
+          $logo=Join-Path $env:RUNNER_TEMP 'BV.png'
+          [IO.File]::WriteAllBytes($ico,[Convert]::FromBase64String((Get-Content 'tools/SetupIcon.b64' -Raw)))
+          [IO.File]::WriteAllBytes($logo,[Convert]::FromBase64String((Get-Content 'tools/SetupLogo.b64' -Raw)))
+          $args+=@("/win32icon:$ico","/resource:$logo,SetupLogo.png","/resource:$backend,SetupBackend.ps1","/resource:$manager,Manager-220.ps1",$source)
+          & $csc @args
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Scan newly compiled files before running packaging tests
+        shell: pwsh
+        run: ./tools/Scan-Release.ps1 -Path target/x86_64-pc-windows-msvc/release
+      - name: Retrieve the original installer and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git show '2d356fc39a8bd678cb0a6bc1e5d6df1ce16802b6:downloads/GTA-VI-Better-Vitals-2.0.0-Windows.zip' > seed.zip
+      - name: Package and exercise the installed-version upgrade
+        shell: pwsh
+        run: ./tools/Package-220.ps1
+      - name: Scan complete archives and extracted payloads
+        shell: pwsh
+        run: |
+          ./tools/Scan-Release.ps1 -Path delivery
+          ./tools/Scan-Release.ps1 -Path manual-zip-check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GTA-VI-Better-Vitals-2.2.0-Windows
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish stable release only after successful tests and scans
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v2.2.0 delivery/GTA-VI-Better-Vitals-2.2.0-Setup.zip delivery/GTA-VI-Better-Vitals-2.2.0-Setup.zip.sha256 delivery/GTA-VI-Better-Vitals-2.2.0-Windows.zip delivery/GTA-VI-Better-Vitals-2.2.0-Windows.zip.sha256 --target ${{ github.sha }} --title "Better Vitals 2.2.0" --notes-file delivery/RELEASE-NOTES.md --latest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Update repository homepage and changelog after publication
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $repo=$env:GITHUB_REPOSITORY
+          $head=gh api "repos/$repo/git/ref/heads/main" --jq .object.sha
+          if($LASTEXITCODE -ne 0){throw 'Cannot read main branch'}
+          $expected=@{'README.md'='19eb233af1f1c49d205fd857b38282c39226eb3d';'CHANGELOG.md'='fb56729aac124be2dac114aada83094e996cee6e'}
+          $tree=@()
+          foreach($name in $expected.Keys){
+            $blob=gh api "repos/$repo/contents/${name}?ref=$head" --jq .sha
+            if($LASTEXITCODE -ne 0 -or $blob -ne $expected[$name]){throw "Main $name changed since review; do not overwrite."}
+            $tree+=@{path=$name;mode='100644';type='blob';content=[IO.File]::ReadAllText((Resolve-Path $name).Path)}
+          }
+          $baseTree=gh api "repos/$repo/git/commits/$head" --jq .tree.sha
+          if($LASTEXITCODE -ne 0){throw 'Cannot read main tree'}
+          $treeSha=(@{base_tree=$baseTree;tree=$tree}|ConvertTo-Json -Depth 10 -Compress|gh api "repos/$repo/git/trees" --input - --jq .sha)
+          if($LASTEXITCODE -ne 0){throw 'Cannot create documentation tree'}
+          $commit=(@{message='Update homepage and changelog for Better Vitals 2.2.0';tree=$treeSha;parents=@($head)}|ConvertTo-Json -Compress|gh api "repos/$repo/git/commits" --input - --jq .sha)
+          if($LASTEXITCODE -ne 0){throw 'Cannot create documentation commit'}
+          gh api "repos/$repo/git/refs/heads/main" -X PATCH -f sha="$commit"
+          if($LASTEXITCODE -ne 0){throw 'Cannot fast-forward main documentation'}

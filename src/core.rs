@@ -905,7 +905,7 @@ impl RankedFocus {
  }
  // HUD visibility is exclusively driven by gameplay context, not a manual toggle.
  pub fn key_flags(key:u32)->u32{
-     match key{0x22=>4,0x7B=>8,0x1b|0x4d=>2,_=>0}
+     match key{0x1b|0x4d=>2,_=>0}
  }
  #[cfg(test)]
  mod oxygen_tests {
@@ -959,13 +959,13 @@ impl RankedFocus {
          o.observe(Some(true),Some(0.3),600);
          o.observe(None,None,1350);assert_eq!(o.ratio(),None);
      }
-     #[test]fn no_manual_hud_toggle(){
+     #[test]fn no_mod_keyboard_shortcuts(){
          assert_eq!(key_flags(0x21),0); // Page Up is available to other mods.
-         assert_eq!(key_flags(0x22),4); // Page Down calibration stays.
-         assert_eq!(key_flags(0x7B),8);
+         assert_eq!(key_flags(0x22),0); // No manual focus calibration.
+         assert_eq!(key_flags(0x7B),0);
          assert_eq!(key_flags(0x1b),2);
          assert_eq!(key_flags(0x4d),2);
-         assert!((0..=255).all(|key|key_flags(key)&1==0));
+         assert!((0..=255).all(|key|key_flags(key)==if key==0x1b||key==0x4d{2}else{0}));
      }
  }
 

@@ -367,7 +367,7 @@ function Apply-Install($Info,[string]$Source,$Release,[bool]$Heartbeat){
         }
         $settings=Join-Path $Info.Assets 'settings.ini'
         $content=if(Test-Path -LiteralPath $settings -PathType Leaf){Get-Content -LiteralPath $settings -Raw}else{''}
-        $content=($content -replace '(?im)^\s*(?:heartbeat|auto_update|radar_visual)\s*=.*(?:\r?\n|$)','').Trim()
+        $content=($content -replace '(?im)^\s*(?:heartbeat|auto_update|radar_visual|hud_toggle_key)\s*=.*(?:\r?\n|$)','').Trim()
         $value=if($Heartbeat){'1'}else{'0'}
         Set-Content -LiteralPath (Join-Path $new 'settings.ini') -Value (($content+[Environment]::NewLine+"heartbeat=$value`nauto_update=1`nradar_visual=1").Trim()) -Encoding ASCII
         Import-Calibration $Info $new
@@ -454,7 +454,7 @@ function Reminder{
     Write-Host '  IMPORTANT - TURN OFF NATIVE PLAYER VITALS' -ForegroundColor Yellow
     Write-Host '  Settings > Interface > Player / Vehicle Status'
     Write-Host '  Player Vitals: Off (None). Keep the minimap enabled.'
-    Write-Host '  Page Up: toggle Better Vitals. No other hotkey.'
+    Write-Host '  HUD follows the minimap automatically. No mod keyboard shortcuts.'
 }
 function Invoke-Manager{
     while($true){
@@ -531,3 +531,4 @@ if($MyInvocation.InvocationName -ne '.'){
         }
     }
 }
+
