@@ -1,7 +1,7 @@
 name: Build BetterVitals 2.1.6
 on:
   push:
-    branches: [build-bettervitals-216-install-r2]
+    branches: [build-bettervitals-216-install-r3]
   workflow_dispatch:
 permissions:
   contents: write

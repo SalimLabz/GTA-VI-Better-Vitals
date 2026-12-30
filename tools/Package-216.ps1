@@ -369,3 +369,6 @@ if((Read-Package (Join-Path $root 'manual-zip-check/Resources')).asi_sha256 -ne 
 Expand-Archive -LiteralPath "delivery/$updateZip" -DestinationPath 'update-zip-check'
 if((Read-Package (Join-Path $root 'update-zip-check')).asi_sha256 -ne $verified.asi_sha256){throw 'Legacy updater ZIP verification failed'}
 Write-Host 'Manual ZIP only Setup.exe and Resources; legacy updater root verified.'
+
+# All assertions succeeded. Expected uninstall refusals returned nonzero.
+exit 0
