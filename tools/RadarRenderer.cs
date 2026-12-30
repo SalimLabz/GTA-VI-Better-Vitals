@@ -23,7 +23,7 @@ internal static class RadarRenderer {
  "gold_health_icon","gold_health_fill","gold_health_join","gold_health_bonus","gold_health_bonus_join","gold_health_gain_icon",
  "gold_stamina_icon","gold_stamina_fill","gold_stamina_join","gold_stamina_bonus","gold_stamina_bonus_join","gold_stamina_gain_icon",
  "gold_focus_icon","gold_focus_fill","gold_focus_join","gold_focus_bonus","gold_focus_bonus_join","gold_focus_gain_icon",
- "armor_left","armor_body","armor_right","health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right","oxygen_fill","oxygen_icon","oxygen_loss_icon","oxygen_gain_icon","focus_flash_right"};
+ "armor_left","armor_body","armor_right","health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right","oxygen_fill","oxygen_icon","oxygen_loss_icon","oxygen_gain_icon","focus_flash_right","focus_normal_right","gold_focus_normal_right"};
  [StructLayout(LayoutKind.Sequential)] struct RECT {public int l,t,r,b;}
  [StructLayout(LayoutKind.Sequential)] struct PT {public int x,y; public PT(int a,int b){x=a;y=b;}}
  [StructLayout(LayoutKind.Sequential)] struct BLEND {public byte op,flags,alpha,format;}

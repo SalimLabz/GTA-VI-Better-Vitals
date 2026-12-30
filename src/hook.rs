@@ -56,7 +56,7 @@ impl Api{
  fn message(&self,msg:&str){if let Ok(c)=CString::new(msg){(self.log)(c.as_ptr());}}
 }
 fn directory()->Option<PathBuf>{let mut b=[0u16;32768];let n=unsafe{GetModuleFileNameW(MODULE.load(O::Relaxed)as Module,b.as_mut_ptr(),b.len()as u32)}as usize;if n==0||n>=b.len(){return None}Some(PathBuf::from(String::from_utf16_lossy(&b[..n])).parent()?.join("BetterVitals"))}
-const ASSETS:[&str;65]=["base","critical_fill","critical_icon","loss","notch","critical_join","loss_full","loss_join","boost_flash","boost_flash_join",
+const ASSETS:[&str;67]=["base","critical_fill","critical_icon","loss","notch","critical_join","loss_full","loss_join","boost_flash","boost_flash_join",
  "health_icon","health_fill","health_join","health_bonus","health_bonus_join","health_loss_icon","health_gain_icon",
  "stamina_icon","stamina_fill","stamina_join","stamina_bonus","stamina_bonus_join","stamina_loss_icon","stamina_gain_icon",
  "focus_icon","focus_fill","focus_join","focus_bonus","focus_bonus_join","focus_loss_icon","focus_gain_icon","armor_track","armor_fill",
@@ -64,12 +64,12 @@ const ASSETS:[&str;65]=["base","critical_fill","critical_icon","loss","notch","c
  "gold_stamina_icon","gold_stamina_fill","gold_stamina_join","gold_stamina_bonus","gold_stamina_bonus_join","gold_stamina_gain_icon",
  "gold_focus_icon","gold_focus_fill","gold_focus_join","gold_focus_bonus","gold_focus_bonus_join","gold_focus_gain_icon",
  "armor_left","armor_body","armor_right",
- "health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right","oxygen_fill","oxygen_icon","oxygen_loss_icon","oxygen_gain_icon","focus_flash_right"];
-struct Art([i32;65],RefCell<Vec<Draw>>);
+ "health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right","oxygen_fill","oxygen_icon","oxygen_loss_icon","oxygen_gain_icon","focus_flash_right","focus_normal_right","gold_focus_normal_right"];
+struct Art([i32;67],RefCell<Vec<Draw>>);
 impl Art{
- fn load(a:&Api)->Option<Self>{let mut ids=[0;65];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}(a.preload)(ids.as_ptr(),65);Some(Self(ids,RefCell::new(Vec::with_capacity(64))))}
- #[inline] fn draw(&self,_a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=60){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{self.1.borrow_mut().push(Draw{id:id as u32,x,y,w,h,alpha});}}
- fn cap(&self,a:&Api,body:usize,cap:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let r=w.min(if matches!(cap,27|48|59|64){3.5}else{2.});self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);}
+ fn load(a:&Api)->Option<Self>{let mut ids=[0;67];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}(a.preload)(ids.as_ptr(),67);Some(Self(ids,RefCell::new(Vec::with_capacity(64))))}
+ #[inline] fn draw(&self,_a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=60|65|66){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{self.1.borrow_mut().push(Draw{id:id as u32,x,y,w,h,alpha});}}
+ fn cap(&self,a:&Api,body:usize,cap:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let r=w.min(if matches!(cap,20|27|42|48|57|59|64|65|66){3.5}else{2.});self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);}
  fn frame(&self,a:&Api,g:&[Gauge;3],d:&Damage,armor:&Armor,oxygen:&OxygenMeter,now:u64,hud_alpha:f32,beat:Option<u64>,theme:ThemeVisual){
   self.1.borrow_mut().clear();
   let (shift,armor_y,armor_h)=armor_layout(armor.opacity);
@@ -111,16 +111,20 @@ impl Art{
       let bx=x+w*split;let bw=w*(v-split);
       let gp=w*(wipe-split).max(0.);
       self.draw(a,gold+4,bx,fill_y,gp,17.,alpha);
-      if bonus_flat_end(v,trail)&&(i!=2||trail){self.draw(a,normal+4,bx+gp,fill_y,bw-gp,17.,alpha);}
+      if bonus_flat_end(v,trail)&&(i==0||trail){self.draw(a,normal+4,bx+gp,fill_y,bw-gp,17.,alpha);}
       else{self.cap(a,normal+4,normal+3,bx+gp,fill_y,bw-gp,17.,alpha);}
      }
     }else if v>split {
      self.draw(a,j+2,x,fill_y,w*split,17.,alpha);let bx=x+w*split;let bw=w*(v-split);
-     if bonus_flat_end(v,trail)&&(i!=2||trail){self.draw(a,j+4,bx,fill_y,bw,17.,alpha);}else{self.cap(a,j+4,j+3,bx,fill_y,bw,17.,alpha);}
+     if bonus_flat_end(v,trail)&&(i==0||trail){self.draw(a,j+4,bx,fill_y,bw,17.,alpha);}else{self.cap(a,j+4,j+3,bx,fill_y,bw,17.,alpha);}
+    }else if i==2{
+      // Fixed-width rounded focus end even at partial fill; do not stretch
+      // the entire rounded texture on a shrinking gauge.
+      self.cap(a,j+2,if j==gold{66}else{65},x,fill_y,w*v,17.,alpha);
     }else{self.draw(a,j+if trail{2}else{1},x,fill_y,w*v,17.,alpha);}
     if v>split {
      let bx=x+w*split;let bw=w*(v-split);let f=g[i].bonus(now)*alpha;
-     if bonus_flat_end(v,trail)&&(i!=2||trail){self.draw(a,9,bx,fill_y,bw,17.,f);}else{self.cap(a,9,if i==2{64}else{8},bx,fill_y,bw,17.,f);}
+     if bonus_flat_end(v,trail)&&(i==0||trail){self.draw(a,9,bx,fill_y,bw,17.,f);}else{self.cap(a,9,if i!=0{64}else{8},bx,fill_y,bw,17.,f);}
     }
    }
    let warning=if i==0&&g[i].known&&g[i].ratio>0.&&g[i].ratio<=0.2 {beat.map(|b|pulse((now-b+1150)%1200,1200))}else{None};
@@ -402,7 +406,7 @@ extern "C" fn run(){
  if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
  (a.key)(key);REGISTERED.store(1,O::Relaxed);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.1.5 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.1.6 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
  let start=Instant::now();let mut active=true;let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();

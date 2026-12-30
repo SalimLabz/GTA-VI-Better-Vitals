@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Root,[Parameter(Mandatory=$true)][string]$Target)
+param([Parameter(Mandatory=$true)][string]$Root,[Parameter(Mandatory=$true)][string]$Target,[ValidateSet('Install','Uninstall')][string]$Operation='Install')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $mutex=[Threading.Mutex]::new($false,'Local\BetterVitalsAutoStart')
@@ -11,11 +11,13 @@ try{
     Step 8
     $targetPath=Normal $Target
     if(!$targetPath -or !(Test-Path -LiteralPath (Join-Path $targetPath 'ViceHook.dll') -PathType Leaf)){throw 'Select the exact mods folder containing ViceHook.dll.'}
-    $release=Read-Package $Root
-    if($release.version -ne '2.1.5'){throw 'This installer expects the Better Vitals 2.1.5 package.'}
     $info=Inspect $targetPath
     if($info.Conflict){throw 'Unrecognized Better Vitals files found. Nothing was changed.'}
-    if(!(Test-InstallVersion $info.Version $release.version)){throw 'A newer unrelated version is already installed. No files changed.'}
+    if($Operation -eq 'Install'){
+        $release=Read-Package $Root
+        if($release.version -ne '2.1.6'){throw 'This installer expects the Better Vitals 2.1.6 package.'}
+        if(!(Test-InstallVersion $info.Version $release.version)){throw 'A newer unrelated version is already installed. No files changed.'}
+    }elseif(!(($info.Owned -and (Test-Path -LiteralPath $info.Asi -PathType Leaf)) -or $info.Legacy.Count)){throw 'No recognized Better Vitals installation found.'}
     $parent=(Split-Path -Parent $targetPath)+'\'
     $running=@(Get-Process -ErrorAction SilentlyContinue | Where-Object {
         $name=$_.ProcessName
@@ -27,9 +29,22 @@ try{
     Step 33
     # Apply-Install stages verified files, saves old files, and rolls back on error.
     $prior=$info.Version
+    $before=$info
     $heartbeat=Get-Heartbeat $info
     $info=Inspect $targetPath
     if($info.Conflict -or $info.Version -ne $prior){throw 'Installation changed during verification. Try again.'}
+    if($Operation -eq 'Uninstall'){
+        if($info.Owned -ne $before.Owned -or ($info.Legacy -join '|') -ne ($before.Legacy -join '|')){throw 'Installation changed. Try again.'}
+        Step 50
+        Apply-Uninstall $info
+        Step 90
+        $after=Inspect $targetPath
+        if($after.Owned -or $after.Legacy.Count -or $after.Conflict){throw 'Removal could not be verified. Your backup is retained.'}
+        Step 100
+        [Console]::WriteLine('BVINSTALL REMOVED')
+        [Console]::WriteLine('BVRESULT OK')
+        exit 0
+    }
     $kind='FRESH';$priorLabel=''
     if($info.Owned -and (Test-Path -LiteralPath $info.Asi -PathType Leaf)){
         if($prior -eq $release.version){$kind='REPAIR'}else{$kind='UPDATE';$priorLabel=$prior}

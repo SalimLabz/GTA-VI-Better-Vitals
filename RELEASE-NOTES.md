@@ -1,9 +1,10 @@
-## Better Vitals 2.1.5 — Test build
+## Better Vitals 2.1.6 — Test build
 
-- Oxygen is retained after surfacing until fully refilled; native breath progress is sampled throughout recovery. It returns to stamina after a full sample. If the engine resets or stops providing breath values, a bounded visual recovery matches the approximately three-second refill observed in gameplay.
-- Light-blue oxygen bar replaces stamina in its original slot, with directional lung pulses and rounded focus end.
-- Installer preview uses the supplied artwork with the surrounding dark image mat removed.
-- Successful upgrades show the installed version changelog and previous-to-current version; fresh installs and same-version repairs show guidance and GitHub support links instead.
-- Existing radar behavior, settings and calibration preserved.
+- Stamina and focus icons pulse red whenever their values decrease; no critical threshold required.
+- Rounded right edges for normal focus and stamina bonus fills, including partial fills.
+- Refined original lung icon and glacier-blue oxygen fill. Oxygen remains visible while breath recovers after surfacing.
+- Installer displays the BV application icon, identifies previous installations, and offers confirmed uninstall with a backup. Fresh installs have no uninstall option.
+- Manual installation archive contains only Better Vitals Setup.exe and Resources. Separate canonical Windows archive preserves existing automatic update compatibility.
+- Existing radar behavior, calibration, settings and automatic updates retained.
 
-Candidate build: automated tests verify the state machine and installation scenarios; live oxygen recovery remains to be validated.
+Candidate build: in-game behavior requires validation. Use the Setup archive for manual installation.

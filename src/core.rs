@@ -79,11 +79,9 @@ impl Gauge {
         let r=750u64.saturating_sub(now.saturating_sub(self.icon_last));
         (self.direction,if !self.known||self.direction==0||r==0 {0.}else{pulse(now.saturating_sub(self.icon_start),550)*0.88*(r as f32/250.).min(1.)})
     }
-    pub fn icon_for(&self,now:u64,health:bool)->(i8,f32) {
-        let (dir,alpha)=self.icon(now);
-        // Keep health damage feedback, but do not warn on ordinary stamina
-        // or focus use while a substantial reserve remains.
-        (dir,if dir<0&&!health&&self.ratio>0.2 {0.}else{alpha})
+    pub fn icon_for(&self,now:u64,_health:bool)->(i8,f32) {
+        // Loss feedback applies to every depletion, independent of reserve.
+        self.icon(now)
     }
 }
 /// Persistent attribute rank establishes progression; a stable larger native
@@ -638,10 +636,12 @@ impl RankedFocus {
    g.update(Some(10.),None,10.,47_999);eq(g.split,2./3.);
    g.update(Some(10.),None,10.,48_000);eq(g.split,1.);eq(g.fill,1.);
  }
- #[test] fn loss_icon_only_warns_low_stamina_and_focus(){
+ #[test] fn loss_icon_warns_at_all_stamina_and_focus_levels(){
    let mut g=Gauge::default();g.update(Some(100.),Some(100.),100.,0);g.update(Some(80.),Some(100.),100.,50);
-   eq(g.icon_for(50,false).1,0.);assert!(g.icon_for(50,true).1>0.);
+   assert!(g.icon_for(50,false).1>0.);assert!(g.icon_for(50,true).1>0.);
    g.update(Some(15.),Some(100.),100.,100);assert!(g.icon_for(100,false).1>0.);
+   assert_eq!(g.icon_for(900,false).1,0.);
+   g.update(Some(20.),Some(100.),100.,1000);assert_eq!(g.icon_for(1000,false).0,1);
  }
  #[test] fn data_gap_keeps_focus_peak_but_rank_change_reanchors(){
    let mut g=Gauge::default();g.update(Some(15.),None,10.,0);g.update(None,None,10.,100);

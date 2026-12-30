@@ -18,7 +18,7 @@ internal sealed class Setup : Window {
     readonly TextBlock footer = new TextBlock(), brand = new TextBlock();
     readonly Button back = new Button(), next = new Button(), lang = new Button();
     TextBox pathBox; TextBlock pathStatus, progressText, errorText; Border progressFill; StackPanel tasks;
-    bool fr, busy, failed; string installKind="FRESH", priorVersion=""; int page, pct; string target="", failure="";
+    Border uninstallCard; bool fr, busy, failed, removing; string installKind="FRESH", priorVersion=""; int page, pct; string target="", failure="";
     static Brush B(string hex){return (Brush)new BrushConverter().ConvertFromString(hex);}
     static Brush G(string a,string b){return new LinearGradientBrush((Color)ColorConverter.ConvertFromString(a),(Color)ColorConverter.ConvertFromString(b),35);}
     string L(string en,string french){return fr?french:en;}
@@ -37,12 +37,13 @@ internal sealed class Setup : Window {
         var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};disabled.Setters.Add(new Setter(UIElement.OpacityProperty,0.45));template.Triggers.Add(disabled);b.Template=template;
     }
     public Setup(){
-        Title="Better Vitals Setup";Width=840;Height=585;MinWidth=750;MinHeight=570;WindowStartupLocation=WindowStartupLocation.CenterScreen;ResizeMode=ResizeMode.CanMinimize;Background=B("#141925");FontFamily=new FontFamily("Segoe UI");
+        Title="Better Vitals Setup";
+        using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("SetupLogo.png")){if(stream!=null){var logo=new System.Windows.Media.Imaging.BitmapImage();logo.BeginInit();logo.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;logo.StreamSource=stream;logo.EndInit();Icon=logo;}}Width=840;Height=585;MinWidth=750;MinHeight=570;WindowStartupLocation=WindowStartupLocation.CenterScreen;ResizeMode=ResizeMode.CanMinimize;Background=B("#141925");FontFamily=new FontFamily("Segoe UI");
         fr=System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="fr";
         target=Detect();Content=layout;layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(58)});layout.RowDefinitions.Add(new RowDefinition());layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(71)});layout.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(244)});layout.ColumnDefinitions.Add(new ColumnDefinition());
-        var header=new DockPanel{Background=B("#171C28"),LastChildFill=true,Margin=new Thickness(0)};var title=T("BV   Better Vitals Setup",15,"#F0E9FA",true);title.VerticalAlignment=VerticalAlignment.Center;title.Margin=new Thickness(20,0,0,0);StyleButton(lang,false);lang.Margin=new Thickness(0,9,20,9);lang.Click+=(s,e)=>{if(!busy){CapturePath();fr=!fr;ShowPage();}};DockPanel.SetDock(lang,Dock.Right);header.Children.Add(lang);header.Children.Add(title);Grid.SetColumnSpan(header,2);layout.Children.Add(header);
+        var header=new DockPanel{Background=B("#171C28"),LastChildFill=true,Margin=new Thickness(0)};var title=T("BV   Better Vitals Setup",15,"#F0E9FA",true);title.VerticalAlignment=VerticalAlignment.Center;title.Margin=new Thickness(20,0,0,0);StyleButton(lang,false);lang.Margin=new Thickness(0,9,20,9);lang.Click+=(s,e)=>{if(!busy){CapturePath();fr=!fr;ShowPage();}};DockPanel.SetDock(lang,Dock.Right);header.Children.Add(lang);var headerBrand=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(20,0,0,0)};if(Icon!=null)headerBrand.Children.Add(new Image{Source=Icon,Width=28,Height=28});title.Text="Better Vitals Setup";title.Margin=new Thickness(10,0,0,0);headerBrand.Children.Add(title);header.Children.Add(headerBrand);Grid.SetColumnSpan(header,2);layout.Children.Add(header);
         var aside=new StackPanel{Margin=new Thickness(24,22,22,18)};var backdrop=new Border{Background=G("#463049","#181E2E"),Child=aside,BorderBrush=B("#353344"),BorderThickness=new Thickness(0,1,1,1)};Grid.SetRow(backdrop,1);layout.Children.Add(backdrop);
-        Add(aside,T("Better",28,"#F7F1FA",true));Add(aside,T("Vitals",28,"#E3ACD2",true));Add(aside,T("2.1.5   •   SalimLabz",12,"#C1B6D6"),10);Add(aside,steps,24);Add(aside,brand,25);brand.Foreground=B("#A69EB9");brand.FontSize=11;
+        Add(aside,T("Better",28,"#F7F1FA",true));Add(aside,T("Vitals",28,"#E3ACD2",true));Add(aside,T("2.1.6   •   SalimLabz",12,"#C1B6D6"),10);Add(aside,steps,24);Add(aside,brand,25);brand.Foreground=B("#A69EB9");brand.FontSize=11;
         var content=new Border{Background=G("#23263A","#141925"),Padding=new Thickness(34,22,34,22),Child=main};main.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(content,1);Grid.SetRow(content,1);layout.Children.Add(content);
         var foot=new DockPanel{Background=B("#171D29"),Margin=new Thickness(0),LastChildFill=true};var btns=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,25,0)};StyleButton(back,false);StyleButton(next,true);back.Margin=new Thickness(0,0,9,0);btns.Children.Add(back);btns.Children.Add(next);DockPanel.SetDock(btns,Dock.Right);foot.Children.Add(btns);footer.Foreground=B("#9DA7BA");footer.FontSize=11;footer.VerticalAlignment=VerticalAlignment.Center;footer.Margin=new Thickness(25,0,12,0);foot.Children.Add(footer);Grid.SetRow(foot,2);Grid.SetColumnSpan(foot,2);layout.Children.Add(foot);
         back.Click+=(s,e)=>{if(busy)return;CapturePath();if(page==0||page==3)Close();else{page=page==2?1:page-1;failed=false;ShowPage();}};
@@ -61,7 +62,7 @@ internal sealed class Setup : Window {
         for(int i=0;i<4;i++){var r=new StackPanel{Orientation=Orientation.Horizontal};var d=new Border{Width=28,Height=28,CornerRadius=new CornerRadius(14),Background=B(i==page?"#D9B8F5":i<page?"#243C40":"#28263B"),BorderBrush=B(i==page?"#E4C9FF":"#564D68"),BorderThickness=new Thickness(1),Child=new TextBlock{Text=i<page?"✓":(i+1).ToString(),Foreground=B(i==page?"#282238":i<page?"#8CE4C6":"#A6A0B7"),FontSize=12,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};r.Children.Add(d);var t=T(labels[i],13,i==page?"#F6EFFF":"#A8A4B9",i==page);t.Margin=new Thickness(12,0,0,0);t.VerticalAlignment=VerticalAlignment.Center;r.Children.Add(t);Add(steps,r,18);}
         footer.Text=L("Close GTA VI and its launcher before installing.","Fermez GTA VI et son lanceur avant l’installation.");back.Content=page==0?L("Cancel","Annuler"):page==3?L("Close","Fermer"):L("Back","Retour");back.Visibility=page==3?Visibility.Collapsed:Visibility.Visible;back.IsEnabled=!busy;next.IsEnabled=!busy;next.Content=page==0?L("Get started  →","Commencer  →"):page==1?L("Install  →","Installer  →"):page==2?L("Retry","Réessayer"):L("Finish  ✓","Terminer  ✓");
         if(page==0){
-            Heading("BETTER VITALS  /  2.1.5",L("A cleaner way to play.","Une interface plus immersive."),L("Your health, stamina and focus — right where you need them.","Votre vie, endurance et concentration, directement sous le radar."));
+            Heading("BETTER VITALS  /  2.1.6",L("A cleaner way to play.","Une interface plus immersive."),L("Your health, stamina and focus — right where you need them.","Votre vie, endurance et concentration, directement sous le radar."));
             var hero=new StackPanel();Add(hero,T(L("Your in-game HUD","Votre HUD en jeu"),12,"#F0E9FA",true));var meters=new Grid();
             // Keep supplied artwork; clip the original dark mat out of the WPF visual.
             var bitmap=new System.Windows.Media.Imaging.BitmapImage();
@@ -86,23 +87,27 @@ internal sealed class Setup : Window {
             Heading("DESTINATION",L("Choose your game folder.","Choisir le dossier du jeu."),L("Select the mods folder containing ViceHook.dll.","Sélectionnez le dossier mods contenant ViceHook.dll."));
             pathStatus=T("",13,"#9BE7CE",true);Add(main,Card(pathStatus,"#1F2935","#3A5660"),22);
             Add(main,T(L("Installation folder","Dossier d’installation"),12,"#DDE2ED",true),17);
-            var row=new DockPanel();var browse=new Button{Content=L("Browse…","Parcourir…")};StyleButton(browse,false);browse.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(browse,Dock.Right);row.Children.Add(browse);pathBox=new TextBox{Text=target,Background=B("#111722"),Foreground=B("#E9E9F2"),BorderBrush=B("#3C465A"),Padding=new Thickness(9),FontFamily=new FontFamily("Consolas"),FontSize=12,VerticalContentAlignment=VerticalAlignment.Center};row.Children.Add(pathBox);Add(main,row,8);pathBox.TextChanged+=(s,e)=>CheckPath();browse.Click+=(s,e)=>{using(var dialog=new Forms.FolderBrowserDialog{Description=L("Select mods folder","Sélectionnez le dossier mods"),ShowNewFolderButton=false}){if(Directory.Exists(target))dialog.SelectedPath=target;if(dialog.ShowDialog()==Forms.DialogResult.OK){string p=dialog.SelectedPath;if(!Valid(p)&&Valid(System.IO.Path.Combine(p,"mods")))p=System.IO.Path.Combine(p,"mods");pathBox.Text=p;}}};CheckPath();
+            var row=new DockPanel();var browse=new Button{Content=L("Browse…","Parcourir…")};StyleButton(browse,false);browse.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(browse,Dock.Right);row.Children.Add(browse);pathBox=new TextBox{Text=target,Background=B("#111722"),Foreground=B("#E9E9F2"),BorderBrush=B("#3C465A"),Padding=new Thickness(9),FontFamily=new FontFamily("Consolas"),FontSize=12,VerticalContentAlignment=VerticalAlignment.Center};row.Children.Add(pathBox);Add(main,row,8);pathBox.TextChanged+=(s,e)=>CheckPath();browse.Click+=(s,e)=>{using(var dialog=new Forms.FolderBrowserDialog{Description=L("Select mods folder","Sélectionnez le dossier mods"),ShowNewFolderButton=false}){if(Directory.Exists(target))dialog.SelectedPath=target;if(dialog.ShowDialog()==Forms.DialogResult.OK){string p=dialog.SelectedPath;if(!Valid(p)&&Valid(System.IO.Path.Combine(p,"mods")))p=System.IO.Path.Combine(p,"mods");pathBox.Text=p;}}};
+            var uninstall=new Button{Content=L("Uninstall Better Vitals","Désinstaller Better Vitals")};StyleButton(uninstall,false);uninstall.Foreground=B("#FFC3CB");uninstall.Click+=(s,e)=>{CapturePath();if(InstalledVersion(target)==null)return;if(MessageBox.Show(this,L("Remove Better Vitals? Its files will be backed up. Other mods are not affected.","Désinstaller Better Vitals ? Ses fichiers seront sauvegardés. Les autres mods ne seront pas modifiés."),"Better Vitals",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes)Install(true);};
+            uninstallCard=Card(uninstall,"#292538","#564052",8);Add(main,uninstallCard,12);CheckPath();
             Add(main,T(L("✓  Existing settings and calibration are preserved. Previous files are backed up.","✓  Les réglages et calibrations sont conservés. Les anciens fichiers sont sauvegardés."),12,"#A9CABB"),16);
         }else if(page==2){
-            Heading("INSTALLATION",failed?L("Installation interrupted.","Installation interrompue."):L("Installing Better Vitals.","Installation de Better Vitals."),failed?L("Review the message and retry.","Vérifiez le message puis réessayez."):L("Checking files and applying the update safely.","Vérification et installation sécurisée des fichiers."));
+            Heading("INSTALLATION",failed?L("Installation interrupted.","Installation interrompue."):(removing?L("Removing Better Vitals.","Désinstallation de Better Vitals."):L("Installing Better Vitals.","Installation de Better Vitals.")),failed?L("Review the message and retry.","Vérifiez le message puis réessayez."):(removing?L("Backing up and removing owned files.","Sauvegarde et retrait des fichiers du mod."):L("Checking files and applying the update safely.","Vérification et installation sécurisée des fichiers.")));
             var p=new StackPanel();progressText=T("",13,"#E2DCEA",true);Add(p,progressText);var track=new Grid{Height=8,Background=B("#343C50")};progressFill=new Border{Background=G("#E7A6BF","#8EDBC3"),HorizontalAlignment=HorizontalAlignment.Left,CornerRadius=new CornerRadius(4),Width=0};track.Children.Add(progressFill);track.SizeChanged+=(s,e)=>UpdateProgress(pct);Add(p,track,13);tasks=new StackPanel();Add(p,tasks,14);Add(main,Card(p,"#1D2332","#3C4355"),23);errorText=T(failure,12,"#FFB5B9");Add(main,errorText,12);UpdateProgress(pct);
         }else{
-            bool upgrade=installKind=="UPDATE";
+            bool upgrade=installKind=="UPDATE"; bool removed=installKind=="REMOVED";
             Add(main,T("✓",34,"#8CE4C6",true));
-            Heading("BETTER VITALS  /  2.1.5",upgrade?L("Updated successfully.","Mise à jour réussie."):L("You're all set.","Tout est prêt."),
-                upgrade?((priorVersion=="legacy"?L("Previous installation","Ancienne installation"):"v"+priorVersion)+"  →  v2.1.5"):L("Better Vitals is installed and ready to play.","Better Vitals est installé et prêt à jouer."));
-            if(upgrade){
+            Heading("BETTER VITALS  /  2.1.6",removed?L("Uninstalled successfully.","Désinstallation réussie."):upgrade?L("Updated successfully.","Mise à jour réussie."):L("You're all set.","Tout est prêt."),
+                removed?L("Better Vitals was removed; its files are backed up.","Better Vitals a été retiré ; ses fichiers sont sauvegardés."):upgrade?((priorVersion=="legacy"?L("Previous installation","Ancienne installation"):"v"+priorVersion)+"  →  v2.1.6"):L("Better Vitals is installed and ready to play.","Better Vitals est installé et prêt à jouer."));
+            if(removed){
+                Add(main,Card(T(L("Re-enable native Player Vitals in the game settings if needed. Other mods remain untouched.","Réactivez les jauges natives dans les paramètres du jeu si besoin. Les autres mods restent intacts."),13,"#DCEEE6"),"#243E3C","#3B7262"),18);
+            }else if(upgrade){
                 var changes=new StackPanel();
-                Add(changes,T(L("What's new in 2.1.5","Nouveautés de la 2.1.5"),13,"#F0E9FA",true));
+                Add(changes,T(L("What's new in 2.1.6","Nouveautés de la 2.1.6"),13,"#F0E9FA",true));
                 foreach(string item in new[]{
                     L("Oxygen replaces stamina during diving and refills before switching back.","L’oxygène remplace l’endurance en plongée et se remplit avant son retour."),
-                    L("Light-blue oxygen gauge, directional lung pulses and rounded focus end.","Oxygène bleu clair, poumons animés et extrémité de concentration arrondie."),
-                    L("Improved installer artwork and upgrade summary.","Visuel de l’installateur amélioré et résumé des mises à jour.")})
+                    L("Refined blue oxygen gauge; red stamina/focus icons during depletion.","Oxygène bleu raffiné ; icônes endurance/concentration rouges pendant la baisse."),
+                    L("Rounded focus and stamina bonus ends; cleaner setup with uninstall.","Concentration et bonus endurance arrondis ; installateur épuré avec désinstallation.")})
                     Add(changes,T("•  "+item,12,"#DCE1EC"),6);
                 Add(main,Card(changes,"#292538"),14);
                 Add(main,T(L("Your settings are preserved. Automatic updates remain enabled.","Vos réglages sont conservés. Les mises à jour automatiques restent actives."),11,"#A9CABB"),10);
@@ -125,41 +130,78 @@ internal sealed class Setup : Window {
         a.RequestNavigate+=(sender,e)=>{try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch{}e.Handled=true;};
         t.Inlines.Add(a);return t;
     }
-    void CheckPath(){CapturePath();bool ok=Valid(target);pathStatus.Text=ok?L("✓  Compatible ViceHook installation detected","✓  Installation ViceHook compatible détectée"):L("Select a folder containing ViceHook.dll","Sélectionnez un dossier contenant ViceHook.dll");pathStatus.Foreground=B(ok?"#9BE7CE":"#FFB5B9");next.IsEnabled=ok;}
+    static string InstalledVersion(string p){
+        if(!Valid(p))return null;
+        try{
+            string a=System.IO.Path.Combine(p,"BetterVitals"), v=null;
+            string marker=System.IO.Path.Combine(a,"bettervitals-install.json");
+            if(File.Exists(marker)){
+                var json=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(File.ReadAllText(marker));
+                object id,version;
+                if(json.TryGetValue("id",out id)&&json.TryGetValue("version",out version)&&Convert.ToString(id)=="gta-vi-better-vitals"&&System.Text.RegularExpressions.Regex.IsMatch(Convert.ToString(version),@"^\d+\.\d+\.\d+$"))v=Convert.ToString(version);
+            }else if(File.Exists(System.IO.Path.Combine(a,"private-rust-test.txt"))){
+                string old=File.ReadAllText(System.IO.Path.Combine(a,"private-rust-test.txt")).Trim();
+                if(System.Text.RegularExpressions.Regex.IsMatch(old,@"^2\.0\.0-alpha\.\d+$"))v=old;
+            }
+            if(v==null&&(Directory.Exists(a)||File.Exists(System.IO.Path.Combine(p,"BetterVitals.asi"))))return null;
+            bool legacy=false;
+            foreach(string name in new[]{"bettervitals","vicehud"}){
+                string d=System.IO.Path.Combine(p,"scripts",name);if(!Directory.Exists(d))continue;
+                string m=System.IO.Path.Combine(d,"manifest.ini");
+                if(!File.Exists(m)||!System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(m),@"(?im)^id\s*=\s*(bettervitals|vicehud)\s*$"))return null;
+                legacy=true;
+            }
+            if(v!=null&&File.Exists(System.IO.Path.Combine(p,"BetterVitals.asi")))return v;
+            return legacy?"legacy":null;
+        }catch{return null;}
+    }
+    void CheckPath(){CapturePath();bool ok=Valid(target);string version=InstalledVersion(target);pathStatus.Text=version!=null?L("✓  Better Vitals detected: ","✓  Better Vitals détecté : ")+version:ok?L("✓  Compatible ViceHook installation detected","✓  Installation ViceHook compatible détectée"):L("Select a folder containing ViceHook.dll","Sélectionnez un dossier contenant ViceHook.dll");pathStatus.Foreground=B(ok?"#9BE7CE":"#FFB5B9");next.IsEnabled=ok;next.Content=version==null?L("Install  →","Installer  →"):version=="2.1.6"?L("Repair  →","Réparer  →"):L("Update  →","Mettre à jour  →");if(uninstallCard!=null)uninstallCard.Visibility=version==null?Visibility.Collapsed:Visibility.Visible;}
     void UpdateProgress(int n){
         pct=Math.Max(pct,n);if(page!=2||progressFill==null)return;progressText.Text=L("Installation progress","Progression")+"     "+pct+"%";
         var parent=progressFill.Parent as Grid;double width=parent==null?0:parent.ActualWidth*pct/100.0;progressFill.BeginAnimation(FrameworkElement.WidthProperty,new DoubleAnimation(width,new Duration(TimeSpan.FromMilliseconds(170))));
-        tasks.Children.Clear();string[] a={L("Verify package","Vérifier le paquet"),L("Prepare backup","Préparer la sauvegarde"),L("Apply files","Installer les fichiers"),L("Verify installation","Vérifier l’installation")};int[] limits={33,50,90,100};for(int i=0;i<a.Length;i++)Add(tasks,T((pct>=limits[i]?"✓  ":"○  ")+a[i],12,pct>=limits[i]?"#8CE4C6":"#AAB4C8"),6);
+        tasks.Children.Clear();string[] a={(removing?L("Verify installation","Vérifier le mod"):L("Verify package","Vérifier le paquet")),L("Prepare backup","Préparer la sauvegarde"),(removing?L("Remove files","Retirer les fichiers"):L("Apply files","Installer les fichiers")),L("Verify installation","Vérifier l’installation")};int[] limits={33,50,90,100};for(int i=0;i<a.Length;i++)Add(tasks,T((pct>=limits[i]?"✓  ":"○  ")+a[i],12,pct>=limits[i]?"#8CE4C6":"#AAB4C8"),6);
     }
     static void Extract(string resource,string destination){using(Stream source=Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)){if(source==null)throw new IOException("Missing embedded resource: "+resource);using(var dest=File.Create(destination))source.CopyTo(dest);}}
     static string Q(string value){return "\""+value.Replace("\"","\\\"")+"\"";}
-    void Install(){
-        page=2;busy=true;failed=false;pct=0;failure="";installKind="FRESH";priorVersion="";ShowPage();string dest=target;string root=AppDomain.CurrentDomain.BaseDirectory;
+    void Install(bool remove=false){
+        removing=remove;
+        page=2;busy=true;failed=false;pct=0;failure="";installKind="FRESH";priorVersion="";ShowPage();string dest=target;string root=System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Resources");
         Task.Run(()=>{
             string temp=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"BetterVitalsSetup-"+Guid.NewGuid().ToString("N"));var errors=new StringBuilder();bool ok=false;string kind="FRESH",prior="";
             try{
                 Directory.CreateDirectory(temp);Extract("SetupBackend.ps1",System.IO.Path.Combine(temp,"SetupBackend.ps1"));Extract("Manager-220.ps1",System.IO.Path.Combine(temp,"Manager-220.ps1"));
-                var info=new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "+Q(System.IO.Path.Combine(temp,"SetupBackend.ps1"))+" -Root "+Q(root.TrimEnd('\\'))+" -Target "+Q(dest.TrimEnd('\\'))){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+                var info=new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "+Q(System.IO.Path.Combine(temp,"SetupBackend.ps1"))+" -Root "+Q(root.TrimEnd('\\'))+" -Target "+Q(dest.TrimEnd('\\'))+" -Operation "+(remove?"Uninstall":"Install")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
                 using(var p=new Process{StartInfo=info}){p.OutputDataReceived+=(s,e)=>{int n;if(e.Data!=null&&e.Data.StartsWith("BVSTEP ")&&int.TryParse(e.Data.Substring(7),out n))Dispatcher.BeginInvoke(new Action(()=>UpdateProgress(n)));
                     else if(e.Data!=null&&e.Data.StartsWith("BVINSTALL ")){
                         var parts=e.Data.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries);
                         if(parts.Length==3&&parts[1]=="UPDATE"&&System.Text.RegularExpressions.Regex.IsMatch(parts[2],@"^(legacy|\d+\.\d+\.\d+(?:-alpha\.\d+)?)$")){kind="UPDATE";prior=parts[2];}
-                        else if(parts.Length==2&&(parts[1]=="FRESH"||parts[1]=="REPAIR")){kind=parts[1];}
-                    }};p.ErrorDataReceived+=(s,e)=>{if(e.Data!=null)lock(errors)errors.AppendLine(e.Data);};p.Start();p.BeginOutputReadLine();p.BeginErrorReadLine();p.WaitForExit();ok=p.ExitCode==0;}
+                        else if(parts.Length==2&&(parts[1]=="FRESH"||parts[1]=="REPAIR"||parts[1]=="REMOVED")){kind=parts[1];}
+                    }};p.ErrorDataReceived+=(s,e)=>{if(e.Data!=null)lock(errors)errors.AppendLine(e.Data);};p.Start();p.BeginOutputReadLine();p.BeginErrorReadLine();p.WaitForExit();ok=p.ExitCode==0&&(remove?kind=="REMOVED":kind!="REMOVED");}
             }catch(Exception e){errors.AppendLine(e.Message);}finally{try{Directory.Delete(temp,true);}catch{}}
             Dispatcher.BeginInvoke(new Action(()=>{busy=false;failed=!ok;if(ok){installKind=kind;priorVersion=prior;page=3;}else{failure=errors.Length==0?L("Installation failed. Extract the entire archive and retry.","Échec. Extrayez l’archive complète puis réessayez."):errors.ToString().Trim();}ShowPage();}));
         });
     }
     [STAThread] static int Main(string[] args){try{var app=new Application();var w=new Setup();if(args.Length==1&&args[0]=="--selftest"){for(int i=0;i<4;i++){w.page=i;w.ShowPage();w.fr=!w.fr;w.ShowPage();}
+        string fixture=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"BV-UI-"+Guid.NewGuid().ToString("N"));
+        try{
+            Directory.CreateDirectory(fixture);File.WriteAllText(System.IO.Path.Combine(fixture,"ViceHook.dll"),"test");
+            w.target=fixture;w.page=1;w.ShowPage();
+            if(w.uninstallCard.Visibility!=Visibility.Collapsed)return 4;
+            Directory.CreateDirectory(System.IO.Path.Combine(fixture,"BetterVitals"));
+            File.WriteAllText(System.IO.Path.Combine(fixture,"BetterVitals.asi"),"test");
+            File.WriteAllText(System.IO.Path.Combine(fixture,"BetterVitals","bettervitals-install.json"),"{\"id\":\"gta-vi-better-vitals\",\"version\":\"2.1.5\"}");
+            w.CheckPath();if(w.uninstallCard.Visibility!=Visibility.Visible)return 5;
+            w.main.Measure(new Size(528,double.PositiveInfinity));if(w.main.DesiredSize.Height>412)return 6;
+        }finally{Directory.Delete(fixture,true);}
         w.page=3;
-        foreach(string kind in new[]{"FRESH","UPDATE","REPAIR"}){
+        foreach(string kind in new[]{"FRESH","UPDATE","REPAIR","REMOVED"}){
             w.installKind=kind;w.priorVersion="2.1.4";
             foreach(bool language in new[]{false,true}){
                 w.fr=language;w.ShowPage();
                 w.main.Measure(new Size(528,double.PositiveInfinity));
                 if(w.main.DesiredSize.Height>412)return 2;
                 bool hasChanges=false;
-                foreach(UIElement el in w.main.Children){var card=el as Border;var panel=card==null?null:card.Child as StackPanel;if(panel!=null&&panel.Children.Count>0&&panel.Children[0] is TextBlock){var title=(TextBlock)panel.Children[0];if(title.Text==w.L("What's new in 2.1.5","Nouveautés de la 2.1.5"))hasChanges=true;}}
+                foreach(UIElement el in w.main.Children){var card=el as Border;var panel=card==null?null:card.Child as StackPanel;if(panel!=null&&panel.Children.Count>0&&panel.Children[0] is TextBlock){var title=(TextBlock)panel.Children[0];if(title.Text==w.L("What's new in 2.1.6","Nouveautés de la 2.1.6"))hasChanges=true;}}
                 if(hasChanges!=(kind=="UPDATE"))return 3;
             }
         }
