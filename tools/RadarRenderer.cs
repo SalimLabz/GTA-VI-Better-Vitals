@@ -23,7 +23,7 @@ internal static class RadarRenderer {
  "gold_health_icon","gold_health_fill","gold_health_join","gold_health_bonus","gold_health_bonus_join","gold_health_gain_icon",
  "gold_stamina_icon","gold_stamina_fill","gold_stamina_join","gold_stamina_bonus","gold_stamina_bonus_join","gold_stamina_gain_icon",
  "gold_focus_icon","gold_focus_fill","gold_focus_join","gold_focus_bonus","gold_focus_bonus_join","gold_focus_gain_icon",
- "armor_left","armor_body","armor_right","health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right","oxygen_fill","oxygen_icon","oxygen_loss_icon","oxygen_gain_icon","focus_flash_right","focus_normal_right","gold_focus_normal_right"};
+ "armor_left","armor_body","armor_right","health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right","oxygen_fill","oxygen_icon","oxygen_loss_icon","oxygen_gain_icon","focus_flash_right","focus_normal_right","gold_focus_normal_right","focus_bonus_flash_right","health_normal_right","gold_health_normal_right","stamina_normal_right","gold_stamina_normal_right","oxygen_join","oxygen_right","critical_right"};
  [StructLayout(LayoutKind.Sequential)] struct RECT {public int l,t,r,b;}
  [StructLayout(LayoutKind.Sequential)] struct PT {public int x,y; public PT(int a,int b){x=a;y=b;}}
  [StructLayout(LayoutKind.Sequential)] struct BLEND {public byte op,flags,alpha,format;}
@@ -157,15 +157,36 @@ internal static class RadarRenderer {
   using(Graphics g=Graphics.FromImage(target))using(ImageAttributes attr=new ImageAttributes()){
    g.Clear(Color.Transparent);g.CompositingMode=CompositingMode.SourceOver;g.InterpolationMode=InterpolationMode.HighQualityBilinear;g.PixelOffsetMode=PixelOffsetMode.Half;attr.SetWrapMode(WrapMode.TileFlipXY);
    for(int i=0;i<f.count;i++){Draw d=f.items[i];if(d.id<0||d.id>=art.Length||!Finite(d.x)||!Finite(d.y)||!Finite(d.w)||!Finite(d.h)||!Finite(d.a)||d.w<=0||d.h<=0||d.a<=0||d.x<0||d.x+d.w>RW+1||d.y<Top||d.y+d.h>1081)continue;
-    float x=d.x*sx,y=(d.y-Top)*sy,w=d.w*sx,h=d.h*sy;var image=art[d.id];var mat=new ColorMatrix();mat.Matrix33=Math.Min(1,d.a);attr.SetColorMatrix(mat);
+    float x=d.x*sx,y=(d.y-Top)*sy,w=d.w*sx,h=d.h*sy;
+    // Align shared slice boundaries on the render grid. In the 2x surface
+    // this is a half-pixel physical grid, preserving subpixel movement.
+    if(MeterSlice(d.id)){
+     float end=(float)Math.Round((d.x+d.w)*sx,MidpointRounding.AwayFromZero);x=(float)Math.Round(x,MidpointRounding.AwayFromZero);w=end-x;if(w<=0)continue;
+    }
+    var image=art[d.id];var mat=new ColorMatrix();mat.Matrix33=Math.Min(1,d.a);attr.SetColorMatrix(mat);
     g.DrawImage(image,new PointF[]{new PointF(x,y),new PointF(x+w,y),new PointF(x,y+h)},new RectangleF(0,0,image.Width,image.Height),GraphicsUnit.Pixel,attr);
    }
   }
  }
+ static bool MeterSlice(int id){return id==1||id==3||id==5||id==6||id==7||id==8||id==9||(id>=11&&id<=14)||(id>=18&&id<=21)||(id>=25&&id<=28)||(id>=34&&id<=37)||(id>=40&&id<=43)||(id>=46&&id<=49)||(id>=51&&id<=60)||id>=64;}
+ // Reuse a tiny 2x HUD buffer; no extra game capture. Downsample once for
+ // antialiased subpixel motion and avoid gaps at shared cap/body boundaries.
+ static void PaintSmooth(Bitmap target,Bitmap hi,Bitmap[] art,Frame f,float sx,float sy){
+  if(hi==null){Paint(target,art,f,sx,sy);return;}
+  Paint(hi,art,f,sx*2,sy*2);
+  using(var g=Graphics.FromImage(target)){
+   g.CompositingMode=CompositingMode.SourceCopy;g.InterpolationMode=InterpolationMode.HighQualityBilinear;g.PixelOffsetMode=PixelOffsetMode.Half;
+   using(var attr=new ImageAttributes()){attr.SetWrapMode(WrapMode.TileFlipXY);g.DrawImage(hi,new Rectangle(0,0,target.Width,target.Height),0,0,hi.Width,hi.Height,GraphicsUnit.Pixel,attr);}
+  }
+ }
+ const int RadarIntervalMs=55,RenderIntervalMs=16;
+ static long TicksForMs(int ms){return Math.Max(1L,Stopwatch.Frequency*(long)ms/1000L);}
+ static bool Due(long now,long deadline){return now>=deadline;}
  static bool Capture(IntPtr screen,Surface s,PT p,int w,int h,int x,int y,int rw,int rh){
   return StretchBlt(s.DC,0,0,s.W,s.H,screen,p.x+(x*w+960)/1920,p.y+(y*h+540)/1080,(rw*w+960)/1920,(rh*h+540)/1080,0x00CC0020)&&GdiFlush();
  }
  static int SelfTest(string dir){
+  if(!Due(0,0)||Due(54,55)||!Due(55,55)||RenderIntervalMs>=RadarIntervalMs)return 28;
   int f=On|External;if(ShouldDraw(f|Wheel,3,true)||ShouldDraw(f,3,false)||!ShouldDraw(f,2,false)||ShouldDraw(f,1,false)||!ShouldDraw(f|Wheel,1,false)||ShouldDraw(f|Hard|Wheel,2,true)||!ShouldDraw(f,1,true))return 2;
   var s=new Stable();if(s.Push(1)!=0||s.Push(2)!=0||s.Push(2)!=2||s.Push(1)!=2||s.Push(1)!=2||s.Push(1)!=1||s.Push(2)!=1||s.Push(2)!=2)return 3;
   for(int i=0;i<20;i++){if(s.Push(1)!=2||s.Push(0)!=2||s.Push(1)!=2||s.Push(2)!=2)return 15;}
@@ -201,17 +222,32 @@ internal static class RadarRenderer {
    using(Mail mail=new Mail(name)){var frame=new Frame();if(mail.Get(frame))return 9;v.Write(4,2);if(!mail.Get(frame)||frame.stamp!=123||frame.count!=1||frame.items[0].x!=34||frame.items[0].a!=.5f)return 10;
     mail.Status(true,2);if(v.ReadInt32(24)!=513||v.ReadInt32(20)==0)return 11;v.Write(28,1);if(!mail.Stop)return 12;}
   }
-  if(!String.IsNullOrEmpty(dir)){var art=Load(dir);foreach(var b in art)b.Dispose();}
+  if(!String.IsNullOrEmpty(dir)){var art=Load(dir);try{
+   using(var dest=new Bitmap(370,65,PixelFormat.Format32bppPArgb))using(var hi=new Bitmap(740,130,PixelFormat.Format32bppPArgb)){
+    // Exercise the real packaged normal focus texture at 100%, then its
+    // two-part geometry at fractional width. Both endpoints must be rounded.
+    var focusFrame=new Frame{count=1};focusFrame.items[0]=new Draw{id=25,x=243,y=1056,w=89,h=17,a=.90f};
+    PaintSmooth(dest,hi,art,focusFrame,1,1);
+    if(dest.GetPixel(331,41).A>65||dest.GetPixel(331,49).A<100)return 25;
+    focusFrame.count=2;focusFrame.items[0]=new Draw{id=26,x=243,y=1056,w=50.3f,h=17,a=.90f};
+    focusFrame.items[1]=new Draw{id=65,x=293.3f,y=1056,w=6,h=17,a=.90f};
+    PaintSmooth(dest,hi,art,focusFrame,1,1);
+    if(dest.GetPixel(298,41).A>65||dest.GetPixel(298,49).A<100)return 26;
+    int mid=dest.GetPixel(285,49).A;
+    if(Math.Abs(dest.GetPixel(292,49).A-mid)>12||Math.Abs(dest.GetPixel(293,49).A-mid)>12)return 27;
+   }
+  }finally{foreach(var b in art)b.Dispose();}}
   return 0;
  }
  [STAThread] static int Main(string[] args){
   try{if(args.Length>0&&args[0]=="--selftest")return SelfTest(args.Length>1?args[1]:null);
-   if(args.Length!=4)return 1;int pid=int.Parse(args[0]);bool external=args[3]=="1";SetProcessDPIAware();try{File.WriteAllText(Path.Combine(args[2],"renderer.log"),"Better Vitals 2.1.0"+Environment.NewLine);}catch{}
+   if(args.Length!=4)return 1;int pid=int.Parse(args[0]);bool external=args[3]=="1";SetProcessDPIAware();try{File.WriteAllText(Path.Combine(args[2],"renderer.log"),"Better Vitals 2.1.7"+Environment.NewLine);}catch{}
    using(Process parent=Process.GetProcessById(pid))using(Mail mail=new Mail(args[1])){IntPtr screen=GetDC(IntPtr.Zero);if(screen==IntPtr.Zero)return 1;
-    Layer layer=null;Surface output=null;Bitmap[] art=null;bool ready=false,shown=false;
+    Layer layer=null;Surface output=null;Bitmap hi=null;Bitmap[] art=null;bool ready=false,shown=false;
     try{using(Surface radar=new Surface(screen,RW,RH))using(Surface top=new Surface(screen,TW,TH)){
      if(external){try{art=Load(args[2]);layer=new Layer();var handle=layer.Handle;ready=handle!=IntPtr.Zero;}catch{if(layer!=null)layer.Dispose();layer=null;ready=false;}}
-     var pixels=new byte[RW*RH*4];var header=new byte[TW*TH*4];var stable=new Stable();var radioLatch=new RadioLatch();Frame current=new Frame(),scratch=new Frame(),painted=new Frame();int lastX=0,lastY=0,lastW=0,lastH=0,slow=0;bool wheelCue=false,wasWheel=false;uint wheelUntil=0;int wheelSeen=0;string priorLog="";int logCount=0;long perfSamples=0,perfRadar=0,perfHeader=0,perfSum=0,perfMax=0,perfSlow=0;int perfReports=0;uint perfAt=GetTickCount();
+     var pixels=new byte[RW*RH*4];var header=new byte[TW*TH*4];var stable=new Stable();var radioLatch=new RadioLatch();Frame current=new Frame(),scratch=new Frame(),painted=new Frame();int lastX=0,lastY=0,lastW=0,lastH=0,slow=0;bool wheelCue=false,wasWheel=false;uint wheelUntil=0;int wheelSeen=0;string priorLog="";int logCount=0;long perfSamples=0,perfRadar=0,perfHeader=0,perfPaint=0,perfSum=0,perfMax=0,perfSlow=0;int perfReports=0;uint perfAt=GetTickCount();
+     long nextRadar=0,nextPaint=0;int state=0,slowPaint=0;bool radioActive=false,supersample=true;
      while(!parent.HasExited&&!mail.Stop){
       var timer=Stopwatch.StartNew();Application.DoEvents();
       IntPtr h=GetForegroundWindow();uint owner=0;RECT r;PT pos=new PT(0,0);GetWindowThreadProcessId(h,out owner);
@@ -219,30 +255,32 @@ internal static class RadarRenderer {
       // definite assignment for C# compiler, recapture the rect only for the valid foreground window
       r=new RECT();if(game)game=GetClientRect(h,out r);int w=r.r-r.l,ht=r.b-r.t;
       bool geometry=game&&w>=960&&ht>=540&&w<=7680&&ht<=4320&&Math.Abs(w*9-ht*16)<32;
-      int raw=0;bool cue=false,radio=false;
+      long clock=Stopwatch.GetTimestamp();
       bool captured=false,headerCaptured=false;
-      if(geometry&&Capture(screen,radar,pos,w,ht,0,865,370,195)){
-       captured=true;Marshal.Copy(radar.Bits,pixels,0,pixels.Length);
-       raw=RadarEvidence(pixels);
-       // The header cannot override a present minimap. Avoid the second GDI
-       // capture/flush completely in the common gameplay case.
-       if(raw!=2&&Capture(screen,top,pos,w,ht,820,20,280,160)){
-        headerCaptured=true;Marshal.Copy(top.Bits,header,0,header.Length);
-        if(raw<0)raw=Spread(header,TW,TH)>=12?1:0;
-        cue=WheelCue(header);
-        radio=raw==1&&!cue&&RadioCue(header);
+      if(!geometry){stable.Reset();state=0;wheelSeen=0;wheelCue=false;radioActive=radioLatch.Push(false,0,false,GetTickCount());nextRadar=0;wheelUntil=0;wasWheel=false;}
+      else if(Due(clock,nextRadar)){
+       // At most the previous 55ms capture rate, even if painting is faster.
+       // No catch-up bursts after a slow capture or blocked desktop.
+       nextRadar=clock+TicksForMs(RadarIntervalMs);
+       var sense=Stopwatch.StartNew();int raw=0;bool cue=false,radio=false;
+       if(Capture(screen,radar,pos,w,ht,0,865,370,195)){
+        captured=true;Marshal.Copy(radar.Bits,pixels,0,pixels.Length);raw=RadarEvidence(pixels);
+        if(raw!=2&&Capture(screen,top,pos,w,ht,820,20,280,160)){
+         headerCaptured=true;Marshal.Copy(top.Bits,header,0,header.Length);
+         if(raw<0)raw=Spread(header,TW,TH)>=12?1:0;
+         cue=WheelCue(header);radio=raw==1&&!cue&&RadioCue(header);
+        }
+        if(raw<0)raw=0;
        }
-       if(raw<0)raw=0;
+       if(sense.ElapsedMilliseconds>100){raw=0;cue=false;radio=false;slow++;}else slow=0;
+       nextRadar=Math.Max(nextRadar,Stopwatch.GetTimestamp()+TicksForMs(10));
+       state=stable.Push(raw);wheelSeen=cue?Math.Min(2,wheelSeen+1):0;wheelCue=wheelSeen>=1;
+       radioActive=radioLatch.Push(radio,raw,captured,GetTickCount());
+       if(radioActive){wheelUntil=0;wasWheel=false;state=3;wheelCue=false;wheelSeen=0;}
       }
-      if(timer.ElapsedMilliseconds>100){raw=0;cue=false;radio=false;slow++;}else slow=0;
-      if(!geometry)stable.Reset();int state=stable.Push(raw);wheelSeen=cue?Math.Min(2,wheelSeen+1):0;wheelCue=wheelSeen>=1;
       if(mail.Get(scratch)){Frame swap=current;current=scratch;scratch=swap;}
       uint wall=GetTickCount();uint age=unchecked(wall-current.stamp);
-      if(!geometry){wheelUntil=0;wasWheel=false;}
-      bool radioActive=radioLatch.Push(radio,raw,geometry&&captured,wall);
-      if(radioActive){wheelUntil=0;wasWheel=false;}
-      if(radioActive){state=3;wheelCue=false;wheelSeen=0;}
-      bool inWheel=!radioActive&&((current.flags&Wheel)!=0||wheelCue);
+      bool inWheel=geometry&&!radioActive&&((current.flags&Wheel)!=0||wheelCue);
       if(wasWheel&&!inWheel)wheelUntil=unchecked(wall+180);
       if(state==2)wheelUntil=0;wasWheel=inWheel;
       bool wheelGrace=wheelUntil!=0&&unchecked((int)(wheelUntil-wall))>0;
@@ -251,11 +289,17 @@ internal static class RadarRenderer {
       if(active){
        try{int ow=Math.Max(1,(370*w+960)/1920),oh=Math.Max(1,(65*ht+540)/1080);int x=pos.x,y=pos.y+(Top*ht+540)/1080;
         bool resize=output==null||output.W!=ow||output.H!=oh;
-        if(resize){if(output!=null)output.Dispose();output=new Surface(screen,ow,oh);}
-        if(!shown||resize||!SameDraws(painted,current)||lastX!=x||lastY!=y||lastW!=ow||lastH!=oh){
-         Paint(output.Image,art,current,w/1920f,ht/1080f);PT dst=new PT(x,y),size=new PT(ow,oh),src=new PT(0,0);BLEND blend=new BLEND{alpha=255,format=1};
+        if(resize){if(output!=null)output.Dispose();if(hi!=null){hi.Dispose();hi=null;}output=new Surface(screen,ow,oh);if(supersample){try{hi=new Bitmap(ow*2,oh*2,PixelFormat.Format32bppPArgb);}catch{supersample=false;}}}
+        bool moved=lastX!=x||lastY!=y||lastW!=ow||lastH!=oh;
+        if((!shown||resize||moved||Due(Stopwatch.GetTimestamp(),nextPaint))&&(!shown||resize||moved||!SameDraws(painted,current))){
+         nextPaint=Stopwatch.GetTimestamp()+TicksForMs(RenderIntervalMs);
+         var paintTimer=Stopwatch.StartNew();PaintSmooth(output.Image,hi,art,current,w/1920f,ht/1080f);PT dst=new PT(x,y),size=new PT(ow,oh),src=new PT(0,0);BLEND blend=new BLEND{alpha=255,format=1};
          if(!UpdateLayeredWindow(layer.Handle,screen,ref dst,ref size,output.DC,ref src,0,ref blend,2))throw new InvalidOperationException("Layer update failed");
          if(!shown){SetWindowPos(layer.Handle,new IntPtr(-1),x,y,ow,oh,0x0010|0x0040);ShowWindow(layer.Handle,4);shown=true;}
+         perfPaint++;
+         // Fall back to the original 1x painter if supersampling is costly.
+         slowPaint=paintTimer.ElapsedMilliseconds>=8?slowPaint+1:0;
+         if(slowPaint>=3&&hi!=null){hi.Dispose();hi=null;supersample=false;}
          painted.count=current.count;Array.Copy(current.items,painted.items,current.count);lastX=x;lastY=y;lastW=ow;lastH=oh;
         }
        }catch{ready=false;}
@@ -270,13 +314,18 @@ internal static class RadarRenderer {
       mail.Status(layerOwned,state);
       long elapsed=timer.ElapsedMilliseconds;perfSamples++;if(captured)perfRadar++;if(headerCaptured)perfHeader++;perfSum+=elapsed;perfMax=Math.Max(perfMax,elapsed);if(elapsed>=10)perfSlow++;
       if(perfReports<24&&unchecked(wall-perfAt)>=15000){
-       try{File.AppendAllText(Path.Combine(args[2],"renderer.log"),String.Format("PERF samples={0} radar={1} header={2} average_ms={3:F2} max_ms={4} over10ms={5}",perfSamples,perfRadar,perfHeader,(double)perfSum/Math.Max(1,perfSamples),perfMax,perfSlow)+Environment.NewLine);}catch{}
-       perfSamples=perfRadar=perfHeader=perfSum=perfMax=perfSlow=0;perfAt=wall;perfReports++;
+       try{File.AppendAllText(Path.Combine(args[2],"renderer.log"),String.Format("PERF samples={0} radar={1} header={2} average_ms={3:F2} max_ms={4} over10ms={5} paints={6} supersample={7}",perfSamples,perfRadar,perfHeader,(double)perfSum/Math.Max(1,perfSamples),perfMax,perfSlow,perfPaint,supersample)+Environment.NewLine);}catch{}
+       perfSamples=perfRadar=perfHeader=perfPaint=perfSum=perfMax=perfSlow=0;perfAt=wall;perfReports++;
       }
       if(slow>=3)break;
-      int delay=Math.Max(10,55-(int)timer.ElapsedMilliseconds);Thread.Sleep(delay);
+      // Wake on the next sensing or drawing deadline, independently. Poll
+      // only at the slower prior cadence when no HUD is visible.
+      long nowTicks=Stopwatch.GetTimestamp();long remainingRadar=geometry?Math.Max(0,nextRadar-nowTicks):TicksForMs(RadarIntervalMs);
+      int renderDelay=active&&ready?Math.Max(1,RenderIntervalMs-(int)timer.ElapsedMilliseconds):RadarIntervalMs;
+      int senseDelay=(int)Math.Min(RadarIntervalMs,Math.Max(1L,remainingRadar*1000L/Stopwatch.Frequency));
+      Thread.Sleep(Math.Max(1,Math.Min(renderDelay,senseDelay)));
      }
-    }}finally{mail.Status(false,0);if(layer!=null){ShowWindow(layer.Handle,0);layer.Dispose();}if(output!=null)output.Dispose();if(art!=null)foreach(var b in art)b.Dispose();ReleaseDC(IntPtr.Zero,screen);}
+    }}finally{mail.Status(false,0);if(layer!=null){ShowWindow(layer.Handle,0);layer.Dispose();}if(output!=null)output.Dispose();if(hi!=null)hi.Dispose();if(art!=null)foreach(var b in art)b.Dispose();ReleaseDC(IntPtr.Zero,screen);}
    }return 0;
   }catch{return 1;}
  }
