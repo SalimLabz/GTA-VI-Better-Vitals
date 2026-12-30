@@ -103,28 +103,85 @@ pub fn observe_native_base(base:&mut f32, remembered:&mut Option<i32>,
     before!=(*base,*remembered)
 }
 pub fn pulse(ms:u64,period:u64)->f32 {0.5+0.5*((ms%period)as f32*std::f32::consts::TAU/period as f32).cos()}
+/// Presentation-only critically damped meter interpolation. Uses elapsed time,
+/// not frame count, and carries velocity across consecutive native samples.
+/// Raw charge, capacity, bonus boundary and icon direction are not altered.
 #[derive(Default)]
-pub struct Damage { pub visual:f32,pub ghost:f32, target:f32,split:f32, hold:u64, ready:bool }
+pub struct MeterVisual { pub value:f32, velocity:f32, target:f32, split:f32, settled_ms:u64, ready:bool }
+impl MeterVisual {
+    pub fn step(&mut self,g:&Gauge,dt:u64)->f32 {
+        self.step_value(g.known.then_some(g.fill),g.split,dt,30.,None)
+    }
+    pub fn step_value(&mut self,raw:Option<f32>,split:f32,dt:u64,tau:f32,full_deadline:Option<u64>)->f32 {
+        let Some(v)=raw.filter(|x|x.is_finite()).map(|x|x.clamp(0.,1.)) else{*self=Self::default();return 0.;};
+        if !self.ready||dt>200||(split-self.split).abs()>0.0001 {
+            *self=Self{value:v,target:v,split,ready:true,..Self::default()};return v;
+        }
+        if self.target!=v {self.target=v;self.settled_ms=0;}
+        self.settled_ms=self.settled_ms.saturating_add(dt);
+        if (v-self.value).abs()<=0.0007||v==1.&&full_deadline.is_some_and(|limit|self.settled_ms>=limit){self.value=v;self.velocity=0.;return v;}
+        let old=self.value;
+        // Do not continue in the wrong direction after a genuine reversal.
+        if (v-old)*self.velocity<0.{self.velocity=0.;}
+        let omega=1./tau.max(1.);let t=dt as f32;
+        let delta=old-v;let b=self.velocity+omega*delta;let decay=(-omega*t).exp();
+        let next=v+(delta+b*t)*decay;
+        let next_velocity=(self.velocity-omega*b*t)*decay;
+        self.value=next.clamp(old.min(v),old.max(v));
+        self.velocity=if self.value==v||self.value!=next{0.}else{next_velocity};
+        if (v-self.value).abs()<=0.0007{self.value=v;self.velocity=0.;}
+        self.value
+    }
+}
+#[derive(Default)]
+pub struct Damage { pub visual:f32,pub ghost:f32, target:f32,split:f32, hold:u64, ready:bool, healing:bool,motion:MeterVisual }
 impl Damage {
     pub fn step(&mut self,g:&Gauge,dt:u64,now:u64) {
         if !g.known { *self=Self::default(); return; }
         let v=g.fill;
-        if !self.ready||(g.split-self.split).abs()>0.0001 {
-            *self=Self{visual:v,ghost:v,target:v,split:g.split,ready:true,hold:0};return;
+        if !self.ready||dt>200||(g.split-self.split).abs()>0.0001 {
+            *self=Self{visual:v,ghost:v,target:v,split:g.split,ready:true,..Self::default()};
+            self.motion.step_value(Some(v),g.split,0,45.,None);return;
         }
         if v<self.target-0.00001 {
+            self.healing=false;
             if self.ghost<=self.visual+0.003 {self.hold=now+180;}
             self.ghost=self.ghost.max(self.visual).max(self.target);
-        } else if v>self.target+0.00001 {self.ghost=v;self.visual=v;}
-        let dt=dt.min(100) as f32;
-        self.visual=v+(self.visual-v)*(-dt/130.).exp();
-        if (self.visual-v).abs()<0.002 {self.visual=v;}
-        if now>=self.hold {self.ghost=v+(self.ghost-v)*(-dt/220.).exp();}
+        }else if v>self.target+0.00001 {self.healing=true;self.hold=0;}
+        self.visual=self.motion.step_value(Some(v),g.split,dt,if self.healing{30.}else{48.},None);
+        if self.healing{self.ghost=self.visual;}
+        else if now>=self.hold{self.ghost=v+(self.ghost-v)*(-(dt as f32)/220.).exp();}
         if self.ghost<=self.visual+0.003 {self.ghost=self.visual;}
         self.target=v;self.split=g.split;
     }
 }
-
+#[cfg(test)] mod meter_visual_tests {
+ use super::*;
+ fn gauge(fill:f32,split:f32)->Gauge{Gauge{fill,split,known:true,..Gauge::default()}}
+ #[test] fn both_directions_and_exact_endpoints(){
+  let mut m=MeterVisual::default();assert_eq!(m.step(&gauge(1.,1.),0),1.);
+  for target in [0.4,1.,0.,1.] {let mut prior=m.value;let start=prior;for _ in 0..40{let v=m.step(&gauge(target,1.),16);assert!(v>=start.min(target)&&v<=start.max(target));assert!(if target>start{v>=prior}else{v<=prior});prior=v;}assert_eq!(prior,target);}
+ }
+ #[test] fn same_elapsed_time_at_30_and_120_hz(){
+  let mut a=MeterVisual::default();let mut b=MeterVisual::default();a.step(&gauge(1.,1.),0);b.step(&gauge(1.,1.),0);
+  for _ in 0..5{a.step(&gauge(0.1,1.),32);}for _ in 0..20{b.step(&gauge(0.1,1.),8);}assert!((a.value-b.value).abs()<0.0001);
+ }
+ #[test] fn reversal_split_and_gap_are_safe(){
+  let mut m=MeterVisual::default();m.step(&gauge(1.,1.),0);let v=m.step(&gauge(0.2,1.),40);assert!(v>0.2&&v<1.);
+  assert!(m.step(&gauge(1.,1.),16)>v);assert_eq!(m.step(&gauge(0.6,0.5),16),0.6);
+  assert_eq!(m.step(&Gauge::default(),16),0.);assert_eq!(m.step(&gauge(0.2,1.),16),0.2);assert_eq!(m.step(&gauge(0.9,1.),201),0.9);
+ }
+ #[test] fn oxygen_visually_full_before_existing_surface_hold_ends(){
+  let mut m=MeterVisual::default();m.step_value(Some(0.94),1.,0,27.,Some(120));
+  for _ in 0..8{m.step_value(Some(1.),1.,15,27.,Some(120));}assert_eq!(m.value,1.);
+  assert_eq!(m.step_value(None,1.,15,27.,Some(120)),0.);
+ }
+ #[test] fn health_heal_gradual_without_fake_damage_trail(){
+  let mut d=Damage::default();d.step(&gauge(0.3,1.),0,0);d.step(&gauge(1.,1.),16,16);
+  assert!(d.visual>0.3&&d.visual<1.);assert_eq!(d.ghost,d.visual);
+  for t in (32..640).step_by(16){d.step(&gauge(1.,1.),16,t);assert_eq!(d.ghost,d.visual);}assert_eq!(d.visual,1.);
+ }
+}
 
 // A -1 zone is explicitly absent (observed on the supported build).
 // None and other invalid values remain unknown; never invent a maximum.
