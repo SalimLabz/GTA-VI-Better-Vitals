@@ -34,8 +34,8 @@ static FRAME:Mutex<Option<Frame>>=Mutex::new(None);
 struct Notice{versions:nu::Versions,start:Instant}
 static NOTICE:Mutex<Option<Notice>>=Mutex::new(None);
 static NOTICE_ART:OnceLock<Vec<u8>>=OnceLock::new();
-struct Render{ui:Option<Ui>,probe:Option<Instant>,covered:Option<bool>,canvas:u32,notice_canvas:u32,notice_ready:bool,notice_attempt:bool,update_seq:Option<u64>,pixels:Vec<u8>,last_reason:u8,attempt:Option<Instant>,logged_draw:bool}
-static RENDER:Mutex<Render>=Mutex::new(Render{ui:None,probe:None,covered:None,canvas:0,notice_canvas:0,notice_ready:false,notice_attempt:false,update_seq:None,pixels:Vec::new(),last_reason:255,attempt:None,logged_draw:false});
+struct Render{ui:Option<Ui>,probe:Option<Instant>,covered:Option<bool>,canvas:u32,notice_canvas:u32,notice_ready:bool,notice_attempt:bool,notice_versions:Option<nu::Versions>,update_seq:Option<u64>,pixels:Vec<u8>,last_reason:u8,attempt:Option<Instant>,logged_draw:bool}
+static RENDER:Mutex<Render>=Mutex::new(Render{ui:None,probe:None,covered:None,canvas:0,notice_canvas:0,notice_ready:false,notice_attempt:false,notice_versions:None,update_seq:None,pixels:Vec::new(),last_reason:255,attempt:None,logged_draw:false});
 pub fn active()->bool{ACTIVE.load(O::Acquire)}
 fn log(s:&str){let p=LOG_FN.load(O::Acquire);if p!=0{let f:Log=unsafe{std::mem::transmute(p)};f(LOG_CTX.load(O::Relaxed)as *mut c_void,2,view(s.as_bytes()));}}
 pub fn load_art(dir:&Path,base:usize,build:u32)->bool{
@@ -97,7 +97,7 @@ pub fn notice(input:Option<(&nu::Versions,u64)>){
  if let Ok(mut f)=FRAME.lock(){*f=None;}
  if let Ok(mut n)=NOTICE.lock(){*n=None;}
  // Host owns its canvas resources and tears them down with its overlay.
- if let Ok(mut r)=RENDER.lock(){r.canvas=0;r.notice_canvas=0;r.notice_ready=false;r.notice_attempt=false;r.update_seq=None;r.logged_draw=false;r.ui=None;r.probe=None;r.covered=None;}
+ if let Ok(mut r)=RENDER.lock(){r.canvas=0;r.notice_canvas=0;r.notice_ready=false;r.notice_attempt=false;r.notice_versions=None;r.update_seq=None;r.logged_draw=false;r.ui=None;r.probe=None;r.covered=None;}
 }
 extern "C" fn on_hud(_:*mut c_void,draw:*const DrawApi){
  if !active()||draw.is_null(){return}
@@ -136,11 +136,12 @@ extern "C" fn on_hud(_:*mut c_void,draw:*const DrawApi){
   let a=nu::opacity(elapsed);
   if a<=0.{return}
   let scale=sx.min(sy);let x=d.width-(38.+nu::W-nu::slide(a))*scale;let y=64.*scale;
+  if r.notice_versions.as_ref()!=Some(&n.versions){r.notice_versions=Some(n.versions.clone());r.notice_attempt=false;r.notice_ready=false;}
   if !r.notice_ready&&!r.notice_attempt{
    r.notice_attempt=true;
    if let Some(bytes)=NOTICE_ART.get(){
     if r.notice_canvas==0{r.notice_canvas=create(d.ctx,nu::PX_W,nu::PX_H);}
-    if r.notice_canvas!=0{r.notice_ready=update(d.ctx,r.notice_canvas,bytes.as_ptr(),bytes.len(),nu::PX_W*4)!=0;}
+    if r.notice_canvas!=0{if let Some(card)=nu::compose_card(bytes,&n.versions){r.notice_ready=update(d.ctx,r.notice_canvas,card.as_ptr(),card.len(),nu::PX_W*4)!=0;}}
     log(if r.notice_ready{"BV notice: approved artwork canvas uploaded"}else{"BV notice: artwork canvas allocation/upload failed; using styled fallback"});
    }else{log("BV notice: no approved artwork; using styled fallback");}
   }
@@ -161,7 +162,7 @@ extern "C" fn on_hud(_:*mut c_void,draw:*const DrawApi){
     line(d.ctx,x+401.*scale,y+32.*scale,x+407.*scale,y+24.*scale,0.55,0.89,0.78,a,2.*scale);
    }
   }}
-  if let Some(text)=d.text_px{
+  if !card_drawn {if let Some(text)=d.text_px{
    let size=nu::font_size(&n.versions)*scale;let tx=x+nu::TEXT_X*scale;let ty=y+nu::TEXT_Y*scale;
    let mut width=n.versions.old.as_bytes().len()as f32*size*0.66;let mut height=0.;
    if let Some(m)=d.measure_px{m(d.ctx,view(n.versions.old.as_bytes()),size,2,&mut width,&mut height);}
@@ -176,7 +177,7 @@ extern "C" fn on_hud(_:*mut c_void,draw:*const DrawApi){
     line(d.ctx,ax+13.*scale,cy+5.*scale,ax+19.*scale,cy,red,green,blue,a,thickness);
    }else{text(d.ctx,ax,ty,view(b"->"),size,2,red,green,blue,a,0);}
    text(d.ctx,ax+29.*scale,ty,view(n.versions.new.as_bytes()),size,2,red,green,blue,a,0);
-  }
+  }}
  }}
 
 }

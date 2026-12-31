@@ -17,3 +17,5 @@ mod native_hud;
 #[cfg(windows)] mod vise_render;
 
 mod notice_ui;
+
+mod notice_glyphs;
