@@ -416,7 +416,7 @@ extern "C" fn run(){
  let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut native=NativeHud::new(&ui);let mut bonus_bases:[NativeBonus;3]=std::array::from_fn(|_|NativeBonus::default());
  let optional=[FADED,CINEMA,TIMER].map(|id|(a.exists)(id)!=0);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 3.0.0 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 3.0.1 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
  let start=Instant::now();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();let mut bonus_visual:[BonusVisual;3]=std::array::from_fn(|_|BonusVisual::default());
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -538,12 +538,19 @@ extern "C" fn run(){
   let drawn=alpha>0.&&gauges[0].known;
   let animate=started&&valid&&visible&&!hard&&!soft;
   if drawn{armor.step(dt);audio.step(gauges[0].ratio,now);}else{audio.reset();}
-  if animate{damage.step(&gauges[0],dt,now);}else{bonus_visual=std::array::from_fn(|_|BonusVisual::default());damage=Damage::default();damage.step(&gauges[0],0,now);focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();}
-  let raw_display=[damage.visual,stamina_visual.step(&gauges[1],dt),focus_visual.step(&gauges[2],dt)];
-  let display:[BonusLayout;3]=std::array::from_fn(|i|bonus_visual[i].step(raw_display[i],gauges[i].split,gauges[i].known,dt));
+  // A temporarily hidden radar or a stalled renderer is not a new gauge.
+  // Preserve the full bonus motion phase while hidden, including menu/wheel
+  // transitions. Character changes still reset all gauge state above.
+  let step_dt=dt.min(100);
+  if animate {
+   damage.step(&gauges[0],step_dt,now);
+   let raw_display=[damage.visual,stamina_visual.step(&gauges[1],step_dt),focus_visual.step(&gauges[2],step_dt)];
+   for i in 0..3{bonus_visual[i].step(raw_display[i],gauges[i].split,gauges[i].known,step_dt);}
+  }
+  let display:[BonusLayout;3]=std::array::from_fn(|i|bonus_visual[i].layout());
   let ghost=bonus_visual[0].ghost(damage.ghost);
-  // The existing oxygen state still owns the slot and the 150ms full hold.
-  // A separate visual deadline ensures a full blue frame before handoff.
+  // Preserve original oxygen recovery and its full-hold deadline.
+  if !animate{oxygen_visual=MeterVisual::default();}
   let oxygen_display=oxygen_visual.step_value(oxygen.ratio(),1.,dt,27.,Some(120));
   if drawn&&valid{
    was_drawn=true;clear_until=0;

@@ -43,7 +43,7 @@ internal sealed class Setup : Window {
         target=Detect();Content=layout;layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(58)});layout.RowDefinitions.Add(new RowDefinition());layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(71)});layout.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(244)});layout.ColumnDefinitions.Add(new ColumnDefinition());
         var header=new DockPanel{Background=B("#171C28"),LastChildFill=true,Margin=new Thickness(0)};var title=T("BV   Better Vitals Setup",15,"#F0E9FA",true);title.VerticalAlignment=VerticalAlignment.Center;title.Margin=new Thickness(20,0,0,0);StyleButton(lang,false);lang.Margin=new Thickness(0,9,20,9);lang.Click+=(s,e)=>{if(!busy){CapturePath();fr=!fr;ShowPage();}};DockPanel.SetDock(lang,Dock.Right);header.Children.Add(lang);var headerBrand=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(20,0,0,0)};if(Icon!=null)headerBrand.Children.Add(new Image{Source=Icon,Width=28,Height=28});title.Text="Better Vitals Setup";title.Margin=new Thickness(10,0,0,0);headerBrand.Children.Add(title);header.Children.Add(headerBrand);Grid.SetColumnSpan(header,2);layout.Children.Add(header);
         var aside=new StackPanel{Margin=new Thickness(24,22,22,18)};var backdrop=new Border{Background=G("#463049","#181E2E"),Child=aside,BorderBrush=B("#353344"),BorderThickness=new Thickness(0,1,1,1)};Grid.SetRow(backdrop,1);layout.Children.Add(backdrop);
-        Add(aside,T("Better",28,"#F7F1FA",true));Add(aside,T("Vitals",28,"#E3ACD2",true));Add(aside,T("3.0.0   •   SalimLabz",12,"#C1B6D6"),10);Add(aside,steps,24);Add(aside,brand,25);brand.Foreground=B("#A69EB9");brand.FontSize=11;
+        Add(aside,T("Better",28,"#F7F1FA",true));Add(aside,T("Vitals",28,"#E3ACD2",true));Add(aside,T("3.0.1   •   SalimLabz",12,"#C1B6D6"),10);Add(aside,steps,24);Add(aside,brand,25);brand.Foreground=B("#A69EB9");brand.FontSize=11;
         var content=new Border{Background=G("#23263A","#141925"),Padding=new Thickness(34,22,34,22),Child=main};main.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(content,1);Grid.SetRow(content,1);layout.Children.Add(content);
         var foot=new DockPanel{Background=B("#171D29"),Margin=new Thickness(0),LastChildFill=true};var btns=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,25,0)};StyleButton(back,false);StyleButton(next,true);back.Margin=new Thickness(0,0,9,0);btns.Children.Add(back);btns.Children.Add(next);DockPanel.SetDock(btns,Dock.Right);foot.Children.Add(btns);footer.Foreground=B("#9DA7BA");footer.FontSize=11;footer.VerticalAlignment=VerticalAlignment.Center;footer.Margin=new Thickness(25,0,12,0);foot.Children.Add(footer);Grid.SetRow(foot,2);Grid.SetColumnSpan(foot,2);layout.Children.Add(foot);
         back.Click+=(s,e)=>{if(busy)return;CapturePath();if(page==0||page==3)Close();else{page=page==2?1:page-1;failed=false;ShowPage();}};
@@ -62,7 +62,7 @@ internal sealed class Setup : Window {
         for(int i=0;i<4;i++){var r=new StackPanel{Orientation=Orientation.Horizontal};var d=new Border{Width=28,Height=28,CornerRadius=new CornerRadius(14),Background=B(i==page?"#D9B8F5":i<page?"#243C40":"#28263B"),BorderBrush=B(i==page?"#E4C9FF":"#564D68"),BorderThickness=new Thickness(1),Child=new TextBlock{Text=i<page?"✓":(i+1).ToString(),Foreground=B(i==page?"#282238":i<page?"#8CE4C6":"#A6A0B7"),FontSize=12,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};r.Children.Add(d);var t=T(labels[i],13,i==page?"#F6EFFF":"#A8A4B9",i==page);t.Margin=new Thickness(12,0,0,0);t.VerticalAlignment=VerticalAlignment.Center;r.Children.Add(t);Add(steps,r,18);}
         footer.Text=L("Close GTA VI and its launcher before installing.","Fermez GTA VI et son lanceur avant l’installation.");back.Content=page==0?L("Cancel","Annuler"):page==3?L("Close","Fermer"):L("Back","Retour");back.Visibility=page==3?Visibility.Collapsed:Visibility.Visible;back.IsEnabled=!busy;next.IsEnabled=!busy;next.Content=page==0?L("Get started  →","Commencer  →"):page==1?L("Install  →","Installer  →"):page==2?L("Retry","Réessayer"):L("Finish  ✓","Terminer  ✓");
         if(page==0){
-            Heading("BETTER VITALS  /  3.0.0",L("A cleaner way to play.","Une interface plus immersive."),L("Your health, stamina and focus — right where you need them.","Votre vie, endurance et concentration, directement sous le radar."));
+            Heading("BETTER VITALS  /  3.0.1",L("A cleaner way to play.","Une interface plus immersive."),L("Your health, stamina and focus — right where you need them.","Votre vie, endurance et concentration, directement sous le radar."));
             var hero=new StackPanel();Add(hero,T(L("Your in-game HUD","Votre HUD en jeu"),12,"#F0E9FA",true));var meters=new Grid();
             // Keep supplied artwork; clip the original dark mat out of the WPF visual.
             var bitmap=new System.Windows.Media.Imaging.BitmapImage();
@@ -97,13 +97,13 @@ internal sealed class Setup : Window {
         }else{
             bool upgrade=installKind=="UPDATE"; bool removed=installKind=="REMOVED";
             Add(main,T("✓",34,"#8CE4C6",true));
-            Heading("BETTER VITALS  /  3.0.0",removed?L("Uninstalled successfully.","Désinstallation réussie."):upgrade?L("Updated successfully.","Mise à jour réussie."):L("You're all set.","Tout est prêt."),
-                removed?L("Better Vitals was removed; its files are backed up.","Better Vitals a été retiré ; ses fichiers sont sauvegardés."):upgrade?((priorVersion=="legacy"?L("Previous installation","Ancienne installation"):"v"+priorVersion)+"  →  v3.0.0"):L("Better Vitals is installed and ready to play.","Better Vitals est installé et prêt à jouer."));
+            Heading("BETTER VITALS  /  3.0.1",removed?L("Uninstalled successfully.","Désinstallation réussie."):upgrade?L("Updated successfully.","Mise à jour réussie."):L("You're all set.","Tout est prêt."),
+                removed?L("Better Vitals was removed; its files are backed up.","Better Vitals a été retiré ; ses fichiers sont sauvegardés."):upgrade?((priorVersion=="legacy"?L("Previous installation","Ancienne installation"):"v"+priorVersion)+"  →  v3.0.1"):L("Better Vitals is installed and ready to play.","Better Vitals est installé et prêt à jouer."));
             if(removed){
                 Add(main,Card(T(L("Re-enable native Player Vitals in the game settings if needed. Other mods remain untouched.","Réactivez les jauges natives dans les paramètres du jeu si besoin. Les autres mods restent intacts."),13,"#DCEEE6"),"#243E3C","#3B7262"),18);
             }else if(upgrade){
                 var changes=new StackPanel();
-                Add(changes,T(L("What's new in 3.0.0","Nouveautés de la 3.0.0"),13,"#F0E9FA",true));
+                Add(changes,T(L("What's new in 3.0.1","Nouveautés de la 3.0.1"),13,"#F0E9FA",true));
                 foreach(string item in new[]{
                     L("Oxygen replaces stamina during diving and refills before switching back.","L’oxygène remplace l’endurance en plongée et se remplit avant son retour."),
                     L("Smoothed HUD icons and animated bonus boundaries.","Icônes HUD lissées et encoches de bonus animées."),
@@ -156,7 +156,7 @@ internal sealed class Setup : Window {
             return legacy?"legacy":null;
         }catch{return null;}
     }
-    void CheckPath(){CapturePath();bool ok=Valid(target);string version=InstalledVersion(target);pathStatus.Text=version!=null?L("✓  Better Vitals detected: ","✓  Better Vitals détecté : ")+version:ok?L("✓  Compatible ViceHook installation detected","✓  Installation ViceHook compatible détectée"):L("Select a folder containing ViceHook.dll","Sélectionnez un dossier contenant ViceHook.dll");pathStatus.Foreground=B(ok?"#9BE7CE":"#FFB5B9");next.IsEnabled=ok;next.Content=version==null?L("Install  →","Installer  →"):version=="3.0.0"?L("Repair  →","Réparer  →"):L("Update  →","Mettre à jour  →");if(uninstallCard!=null)uninstallCard.Visibility=version==null?Visibility.Collapsed:Visibility.Visible;}
+    void CheckPath(){CapturePath();bool ok=Valid(target);string version=InstalledVersion(target);pathStatus.Text=version!=null?L("✓  Better Vitals detected: ","✓  Better Vitals détecté : ")+version:ok?L("✓  Compatible ViceHook installation detected","✓  Installation ViceHook compatible détectée"):L("Select a folder containing ViceHook.dll","Sélectionnez un dossier contenant ViceHook.dll");pathStatus.Foreground=B(ok?"#9BE7CE":"#FFB5B9");next.IsEnabled=ok;next.Content=version==null?L("Install  →","Installer  →"):version=="3.0.1"?L("Repair  →","Réparer  →"):L("Update  →","Mettre à jour  →");if(uninstallCard!=null)uninstallCard.Visibility=version==null?Visibility.Collapsed:Visibility.Visible;}
     void UpdateProgress(int n){
         pct=Math.Max(pct,n);if(page!=2||progressFill==null)return;progressText.Text=L("Installation progress","Progression")+"     "+pct+"%";
         var parent=progressFill.Parent as Grid;double width=parent==null?0:parent.ActualWidth*pct/100.0;progressFill.BeginAnimation(FrameworkElement.WidthProperty,new DoubleAnimation(width,new Duration(TimeSpan.FromMilliseconds(170))));
@@ -202,7 +202,7 @@ internal sealed class Setup : Window {
                 w.main.Measure(new Size(528,double.PositiveInfinity));
                 if(w.main.DesiredSize.Height>412)return 2;
                 bool hasChanges=false;
-                foreach(UIElement el in w.main.Children){var card=el as Border;var panel=card==null?null:card.Child as StackPanel;if(panel!=null&&panel.Children.Count>0&&panel.Children[0] is TextBlock){var title=(TextBlock)panel.Children[0];if(title.Text==w.L("What's new in 3.0.0","Nouveautés de la 3.0.0"))hasChanges=true;}}
+                foreach(UIElement el in w.main.Children){var card=el as Border;var panel=card==null?null:card.Child as StackPanel;if(panel!=null&&panel.Children.Count>0&&panel.Children[0] is TextBlock){var title=(TextBlock)panel.Children[0];if(title.Text==w.L("What's new in 3.0.1","Nouveautés de la 3.0.1"))hasChanges=true;}}
                 if(hasChanges!=(kind=="UPDATE"))return 3;
             }
         }

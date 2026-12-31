@@ -1,7 +1,7 @@
 //! Shared notification timing and version validation. Presentation only.
 use std::ffi::CString;
 pub const W:f32=432.;pub const H:f32=108.;
-pub const PX_W:u32=1296;pub const PX_H:u32=324;
+pub const PX_W:u32=864;pub const PX_H:u32=216;
 pub const DISPLAY_MS:u64=6500;
 pub const TEXT_X:f32=87.;pub const TEXT_Y:f32=69.;
 #[derive(Clone,Debug,PartialEq)]

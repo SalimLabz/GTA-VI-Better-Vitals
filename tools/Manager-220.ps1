@@ -265,10 +265,37 @@ function Test-SharingViolation($ErrorRecord){
     }
     return $false
 }
-function Assert-GameExited([string]$GameName){
-    if($GameName -and @(Get-Process -Name $GameName -ErrorAction SilentlyContinue).Count){
-        throw 'Game runner restarted or another instance is still running; update cancelled.'
+function Get-LiveGameBlockers([string]$GameName){
+    if(!$GameName){return}
+    # Windows may retain a terminating process object while a handle is open.
+    # Only skip processes confirmed exited; unknown status remains a blocker.
+    foreach($p in @(Get-Process -Name $GameName -ErrorAction SilentlyContinue)){
+        try{
+            $exited=$false
+            try{$exited=$p.HasExited}catch{}
+            if(!$exited){
+                $path='unknown path'
+                try{if($p.Path){$path=$p.Path}}catch{}
+                "PID $($p.Id) ($($p.ProcessName), $path)"
+            }
+        }finally{$p.Dispose()}
     }
+}
+function Assert-GameExited([string]$GameName){
+    $blockers=@(Get-LiveGameBlockers $GameName)
+    if($blockers.Count){throw ('Game runner restarted or another instance is still running; update cancelled. '+($blockers -join '; '))}
+}
+function Wait-GameShutdown([string]$GameName,[int]$TimeoutSeconds=30,[int]$PollMilliseconds=500,[scriptblock]$Report={}){
+    # No installation may take place while any matching live process remains.
+    $clock=[Diagnostics.Stopwatch]::StartNew();$last=''
+    do{
+        $blockers=@(Get-LiveGameBlockers $GameName)
+        if(!$blockers.Count){return}
+        $message=$blockers -join '; '
+        if($message -ne $last){& $Report "Waiting for game processes to exit: $message";$last=$message}
+        Start-Sleep -Milliseconds $PollMilliseconds
+    }while($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+    throw ('Game processes still running after shutdown grace period; no files changed. '+$last)
 }
 function Get-UpdateBlocker($Info){
     foreach($p in @(Get-Process -Name 'radar_renderer','radar_reader' -ErrorAction SilentlyContinue)){
