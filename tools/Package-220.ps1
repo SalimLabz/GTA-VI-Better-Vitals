@@ -35,7 +35,7 @@ Set-Content -LiteralPath (Join-Path $target 'unrelated.txt') -Value 'unchanged'
 $binary = Join-Path $payload 'BetterVitals.asi'
 Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/better_vitals.dll' -Destination $binary -Force
 $release = Get-Content -LiteralPath $manifest[0].FullName -Raw | ConvertFrom-Json
-$release.version = '2.2.3'
+$release.version = '2.2.4'
 $release.asi_sha256 = (Get-FileHash -LiteralPath $binary).Hash.ToLowerInvariant()
 $release.files.'BetterVitals.asi' = $release.asi_sha256
 # Keep the original geometry and alpha channel. Reduce saturation by 20%.
@@ -266,17 +266,18 @@ foreach ($f in Get-ChildItem -LiteralPath $payload -Recurse -File) {
 $release | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifest[0].FullName -Encoding UTF8
 
 $notes = @'
-Better Vitals 2.2.3 for Windows
+Better Vitals 2.2.4 for Windows
 Extract the entire archive, close GTA VI and its launcher, and run Better Vitals Setup.exe.
 Select the folder containing ViceHook.dll. Previous files, settings and calibration are preserved.
 Keep the minimap enabled and disable native Player Vitals under Settings > Interface > Player / Vehicle Status.
 Underwater oxygen temporarily replaces stamina and stays visible until it refills after surfacing.
 Automatic updates and native radar tracking are built in. Automatic updates apply after the game closes.
+HUD icons use alpha-aware antialiasing in the VISE renderer.
 HUD visibility follows gameplay and the minimap automatically. Focus calibration is automatic. No mod keyboard shortcuts.
 See the official GitHub release for full release notes.
 '@
 Get-ChildItem -LiteralPath $package -File | Where-Object { $_.Name -match '^(READ.?ME|LISEZ.?MOI)' } | Remove-Item -Force
-Set-Content -LiteralPath (Join-Path $package 'READ-ME-2.2.3.txt') -Value $notes -Encoding UTF8
+Set-Content -LiteralPath (Join-Path $package 'READ-ME-2.2.4.txt') -Value $notes -Encoding UTF8
 
 $env:LOCALAPPDATA = $fixture
 . (Join-Path $package 'Manage-Better-Vitals.ps1')
@@ -322,7 +323,7 @@ Write-Host 'Sharing violation retry with full installation fingerprint passed.'
 
 $after = Inspect $target
 $settings = Get-Content -LiteralPath (Join-Path $assets 'settings.ini') -Raw
-if (!$after.Owned -or $after.Version -ne '2.2.3' -or (Get-Heartbeat $after) -or $settings -notmatch 'verify_setting=kept') {
+if (!$after.Owned -or $after.Version -ne '2.2.4' -or (Get-Heartbeat $after) -or $settings -notmatch 'verify_setting=kept') {
     throw 'The upgrade did not retain the installation or settings.'
 }
 if ((Get-FileHash -LiteralPath (Join-Path $assets 'calibration.txt')).Hash -ne $oldCalibration) {
@@ -360,9 +361,9 @@ foreach ($f in @('tools/AutoUpdate.ps1','tools/Manager-220.ps1')) {
     [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $f),[ref]$tokens,[ref]$errors)|Out-Null
     if($errors.Count){throw ($errors|Out-String)}
 }
-Write-Host '2.1.6 -> 2.2.3 upgrade verified: binary, backup, calibration, settings, updater scripts.'
+Write-Host '2.1.6 -> 2.2.4 upgrade verified: binary, backup, calibration, settings, updater scripts.'
 if($settings -notmatch 'auto_update=1' -or $settings -match 'radar_visual=' -or $settings -match 'hud_toggle_key'){throw 'Mandatory feature migration failed'}
-if(!(Test-InstallVersion '2.1.6' '2.2.3') -or (Test-InstallVersion '2.3.0' '2.2.3')){throw 'Migration version guard failed'}
+if(!(Test-InstallVersion '2.1.6' '2.2.4') -or (Test-InstallVersion '2.3.0' '2.2.4')){throw 'Migration version guard failed'}
 # Manual package: exactly two visible entries. The old updater continues to
 # receive its canonical root manifest and payload in its separate technical ZIP.
 $manual=Join-Path $root 'manual-layout'
@@ -380,14 +381,14 @@ if($manualRelease.asi_sha256 -ne $verified.asi_sha256){throw 'Manual and updater
 $upgradeOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $target)
 if($LASTEXITCODE -ne 0 -or $upgradeOutput -notcontains 'BVINSTALL UPDATE 2.1.6'){throw 'Graphical installer backend migration or update status failed'}
 Write-Host ($upgradeOutput -join [Environment]::NewLine)
-if((Inspect $target).Version -ne '2.2.3' -or (Get-Heartbeat (Inspect $target))){throw 'GUI migration did not preserve settings'}
+if((Inspect $target).Version -ne '2.2.4' -or (Get-Heartbeat (Inspect $target))){throw 'GUI migration did not preserve settings'}
 if((Get-FileHash -LiteralPath (Join-Path $assets 'calibration-v2212.txt')).Hash -ne $oldV2212){throw 'GUI migration lost calibration'}
-if((Get-Content -LiteralPath (Join-Path $assets 'update-notice.txt') -Raw).Trim() -ne '2.1.6 2.2.3'){throw 'GUI migration notification missing'}
+if((Get-Content -LiteralPath (Join-Path $assets 'update-notice.txt') -Raw).Trim() -ne '2.1.6 2.2.4'){throw 'GUI migration notification missing'}
 $fresh=Join-Path $fixture 'fresh mods'
 New-Item -ItemType Directory -Path $fresh | Out-Null
 New-Item -ItemType File -Path (Join-Path $fresh 'ViceHook.dll') | Out-Null
 $freshOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $fresh)
-if($LASTEXITCODE -ne 0 -or (Inspect $fresh).Version -ne '2.2.3' -or $freshOutput -notcontains 'BVINSTALL FRESH'){throw 'Fresh GUI install or status failed'}
+if($LASTEXITCODE -ne 0 -or (Inspect $fresh).Version -ne '2.2.4' -or $freshOutput -notcontains 'BVINSTALL FRESH'){throw 'Fresh GUI install or status failed'}
 Write-Host ($freshOutput -join [Environment]::NewLine)
 $repairOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $fresh)
 if($LASTEXITCODE -ne 0 -or $repairOutput -notcontains 'BVINSTALL REPAIR'){throw 'Same-version repair status failed'}
@@ -421,8 +422,8 @@ $update=Join-Path $root 'update-layout'
 New-Item -ItemType Directory -Path $update|Out-Null
 Copy-Item -LiteralPath $manifest[0].FullName -Destination (Join-Path $update 'release.json')
 Copy-Item -LiteralPath $payload -Destination (Join-Path $update 'payload') -Recurse
-$updateZip='GTA-VI-Better-Vitals-2.2.3-Windows.zip'
-$manualZip='GTA-VI-Better-Vitals-2.2.3-Setup.zip'
+$updateZip='GTA-VI-Better-Vitals-2.2.4-Windows.zip'
+$manualZip='GTA-VI-Better-Vitals-2.2.4-Setup.zip'
 Compress-Archive -Path (Join-Path $update '*') -DestinationPath "delivery/$updateZip"
 Compress-Archive -Path (Join-Path $manual '*') -DestinationPath "delivery/$manualZip"
 foreach($zip in @($updateZip,$manualZip)){

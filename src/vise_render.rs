@@ -59,14 +59,14 @@ pub fn notice(version:&[u8],alpha:f32){if let Ok(mut n)=NOTICE.lock(){*n=if alph
  if (*host).size<size_of::<Host>()as u32||(*host).major!=1||(*host).minor<10{return 3}
  let h=&*host;let Some(register)=h.register else{return 3};
  if active(){return 4}
- *info=Info{size:size_of::<Info>()as u32,major:1,minor:10,name:view(b"Better Vitals"),version:view(b"2.2.3"),author:view(b"SalimLabz")};
+ *info=Info{size:size_of::<Info>()as u32,major:1,minor:10,name:view(b"Better Vitals"),version:view(b"2.2.4"),author:view(b"SalimLabz")};
  let mut handle=Handle::default();let result=register(h.ctx,on_hud,std::ptr::null_mut(),&mut handle);
  if result!=0||handle.id==0{return if result==0{7}else{result}}
  if let Ok(mut v)=HANDLE.lock(){*v=handle;}
  LOG_CTX.store(h.ctx as usize,O::Release);LOG_FN.store(h.log.map(|v|v as usize).unwrap_or(0),O::Release);
  ACTIVE.store(true,O::Release);
  crate::hook::register_vh_once();
- log("Better Vitals 2.2.3: VISE overlay HUD callback registered; independent pause and freshness gate.");
+ log("Better Vitals 2.2.4: VISE overlay HUD callback registered; independent pause and freshness gate.");
  0
 }
 #[no_mangle]pub unsafe extern "C" fn vise_plugin_shutdown(host:*const Host){
