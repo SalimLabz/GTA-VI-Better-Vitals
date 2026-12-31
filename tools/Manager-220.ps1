@@ -369,7 +369,7 @@ function Apply-Install($Info,[string]$Source,$Release,[bool]$Heartbeat){
         $content=if(Test-Path -LiteralPath $settings -PathType Leaf){Get-Content -LiteralPath $settings -Raw}else{''}
         $content=($content -replace '(?im)^\s*(?:heartbeat|auto_update|radar_visual|hud_toggle_key)\s*=.*(?:\r?\n|$)','').Trim()
         $value=if($Heartbeat){'1'}else{'0'}
-        Set-Content -LiteralPath (Join-Path $new 'settings.ini') -Value (($content+[Environment]::NewLine+"heartbeat=$value`nauto_update=1`nradar_visual=1").Trim()) -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $new 'settings.ini') -Value (($content+[Environment]::NewLine+"heartbeat=$value`nauto_update=1").Trim()) -Encoding ASCII
         Import-Calibration $Info $new
         foreach($name in @("calibration-v22.txt","calibration-v221.txt","calibration-v229.txt","calibration-v2212.txt")){
             $cal=Join-Path $Info.Assets $name
@@ -531,4 +531,5 @@ if($MyInvocation.InvocationName -ne '.'){
         }
     }
 }
+
 

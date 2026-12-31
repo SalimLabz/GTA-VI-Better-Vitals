@@ -900,12 +900,29 @@ impl RankedFocus {
              None=>{if now.saturating_sub(self.last_valid)>600{*self=Self::default();}}
          }
      }
+     // A visible native oxygen slot owns the middle gauge, including surface recovery.
+     // The existing bounded recovery remains only when the native slot is hidden
+     // (e.g. original player status disabled) and the breath getter is unavailable.
+     pub fn observe_native(&mut self,underwater:Option<bool>,ratio:Option<f32>,slot_visible:bool,now:u64){
+         if slot_visible {
+             if let Some(v)=ratio.filter(|v|v.is_finite()&&(0. ..=1.).contains(v)){
+                 self.last_sample=now;self.last_valid=now;self.surface=underwater==Some(false);
+                 self.full_since=None;self.native_high=v;self.native_progress=now;
+                 self.gauge.update(Some(v),Some(1.),1.,now);
+                 return;
+             }
+         }
+         if !slot_visible&&underwater==Some(false)&&self.gauge.known&&self.gauge.fill>=0.9999{
+             if self.full_since.is_none(){self.full_since=Some(now);}
+         }
+         self.observe(underwater,ratio,now);
+     }
      pub fn ratio(&self)->Option<f32>{self.gauge.known.then_some(self.gauge.fill)}
      pub fn icon(&self,now:u64)->(i8,f32){self.gauge.icon(now)}
  }
  // HUD visibility is exclusively driven by gameplay context, not a manual toggle.
  pub fn key_flags(key:u32)->u32{
-     match key{0x1b|0x4d=>2,_=>0}
+     let _=key;0
  }
  #[cfg(test)]
  mod oxygen_tests {
@@ -963,9 +980,28 @@ impl RankedFocus {
          assert_eq!(key_flags(0x21),0); // Page Up is available to other mods.
          assert_eq!(key_flags(0x22),0); // No manual focus calibration.
          assert_eq!(key_flags(0x7B),0);
-         assert_eq!(key_flags(0x1b),2);
-         assert_eq!(key_flags(0x4d),2);
-         assert!((0..=255).all(|key|key_flags(key)==if key==0x1b||key==0x4d{2}else{0}));
+         assert_eq!(key_flags(0x1b),0);
+         assert_eq!(key_flags(0x4d),0);
+         assert!((0..=255).all(|key|key_flags(key)==0));
      }
  }
 
+
+
+#[cfg(test)]
+mod native_oxygen_regressions {
+ use super::*;
+ #[test] fn surface_waits_for_native_slot() {
+  let mut o=OxygenMeter::default();
+  o.observe_native(Some(true),Some(0.3),true,0);
+  o.observe_native(Some(false),Some(0.5),true,150);
+  assert_eq!(o.ratio(),Some(0.5));
+  o.observe_native(Some(false),Some(1.),true,300);
+  o.observe_native(Some(false),Some(1.),true,900);
+  assert_eq!(o.ratio(),Some(1.));
+  o.observe_native(Some(false),Some(1.),false,1050);
+  assert_eq!(o.ratio(),Some(1.));
+  o.observe_native(Some(false),Some(1.),false,1200);
+  assert_eq!(o.ratio(),None);
+ }
+}

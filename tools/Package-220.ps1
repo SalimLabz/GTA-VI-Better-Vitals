@@ -15,6 +15,7 @@ New-Item -ItemType Directory -Path $target -Force | Out-Null
 Copy-Item -Path (Join-Path $payload '*') -Destination $target -Recurse
 $assets = Join-Path $target 'BetterVitals'
 $oldHash = (Get-FileHash -LiteralPath (Join-Path $target 'BetterVitals.asi')).Hash
+foreach($n in @('radar_reader.exe','radar_renderer.exe')){Set-Content -LiteralPath (Join-Path $assets $n) -Value 'legacy test fixture'}
 $Marker = 'bettervitals-install.json'
 @{id='gta-vi-better-vitals';version='2.1.6';sha256=$oldHash} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $assets $Marker) -Encoding UTF8
@@ -34,7 +35,7 @@ Set-Content -LiteralPath (Join-Path $target 'unrelated.txt') -Value 'unchanged'
 $binary = Join-Path $payload 'BetterVitals.asi'
 Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/better_vitals.dll' -Destination $binary -Force
 $release = Get-Content -LiteralPath $manifest[0].FullName -Raw | ConvertFrom-Json
-$release.version = '2.2.0'
+$release.version = '2.2.1'
 $release.asi_sha256 = (Get-FileHash -LiteralPath $binary).Hash.ToLowerInvariant()
 $release.files.'BetterVitals.asi' = $release.asi_sha256
 # Keep the original geometry and alpha channel. Reduce saturation by 20%.
@@ -184,11 +185,13 @@ foreach($n in $caps.Keys){
   if($bmp.Width -ne 16 -or $bmp.GetPixel(15,0).A -gt 10 -or $bmp.GetPixel(15,67).A -gt 10 -or $bmp.GetPixel(15,34).A -lt 100 -or $bmp.GetPixel(0,0).A -lt 100){throw "Meter cap mask invalid: $n"}
  }finally{$bmp.Dispose()}
 }
-Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/radar_reader.exe' -Destination (Join-Path $art 'radar_reader.exe')
-Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/radar_renderer.exe' -Destination (Join-Path $art 'radar_renderer.exe')
-$rendererTest=Start-Process -FilePath (Join-Path $art 'radar_renderer.exe') -ArgumentList @('--selftest', ('"'+$art+'"')) -Wait -PassThru
-if($rendererTest.ExitCode -ne 0){throw ('Renderer self-test failed: '+$rendererTest.ExitCode)}
-Write-Host 'Independent renderer self-test passed (visibility, debounce, alpha, all 75 artwork files).'
+# No external HUD runtime files, including accidental copies from the seed.
+foreach($n in @('radar_reader.exe','radar_renderer.exe')){
+    $old=Join-Path $art $n
+    if(Test-Path -LiteralPath $old){Remove-Item -LiteralPath $old -Force}
+    $release.files.PSObject.Properties.Remove("BetterVitals/$n")
+}
+Copy-Item -LiteralPath 'THIRD-PARTY-NOTICES.txt' -Destination (Join-Path $art 'THIRD-PARTY-NOTICES.txt')
 Copy-Item -LiteralPath 'tools/AutoUpdate.ps1' -Destination (Join-Path $art 'AutoUpdate.ps1')
 Copy-Item -LiteralPath 'tools/Manager-220.ps1' -Destination (Join-Path $art 'UpdateManager.ps1')
 Copy-Item -LiteralPath 'tools/Manager-220.ps1' -Destination (Join-Path $package 'Manage-Better-Vitals.ps1') -Force
@@ -201,17 +204,17 @@ foreach ($f in Get-ChildItem -LiteralPath $payload -Recurse -File) {
 $release | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifest[0].FullName -Encoding UTF8
 
 $notes = @'
-Better Vitals 2.2.0 for Windows
+Better Vitals 2.2.1 for Windows
 Extract the entire archive, close GTA VI and its launcher, and run Better Vitals Setup.exe.
 Select the folder containing ViceHook.dll. Previous files, settings and calibration are preserved.
 Keep the minimap enabled and disable native Player Vitals under Settings > Interface > Player / Vehicle Status.
 Underwater oxygen temporarily replaces stamina and stays visible until it refills after surfacing.
-Automatic updates and visual radar tracking are built in. Automatic updates apply after the game closes.
+Automatic updates and native radar tracking are built in. Automatic updates apply after the game closes.
 HUD visibility follows gameplay and the minimap automatically. Focus calibration is automatic. No mod keyboard shortcuts.
 See the official GitHub release for full release notes.
 '@
 Get-ChildItem -LiteralPath $package -File | Where-Object { $_.Name -match '^(READ.?ME|LISEZ.?MOI)' } | Remove-Item -Force
-Set-Content -LiteralPath (Join-Path $package 'READ-ME-2.2.0.txt') -Value $notes -Encoding UTF8
+Set-Content -LiteralPath (Join-Path $package 'READ-ME-2.2.1.txt') -Value $notes -Encoding UTF8
 
 $env:LOCALAPPDATA = $fixture
 . (Join-Path $package 'Manage-Better-Vitals.ps1')
@@ -257,7 +260,7 @@ Write-Host 'Sharing violation retry with full installation fingerprint passed.'
 
 $after = Inspect $target
 $settings = Get-Content -LiteralPath (Join-Path $assets 'settings.ini') -Raw
-if (!$after.Owned -or $after.Version -ne '2.2.0' -or (Get-Heartbeat $after) -or $settings -notmatch 'verify_setting=kept') {
+if (!$after.Owned -or $after.Version -ne '2.2.1' -or (Get-Heartbeat $after) -or $settings -notmatch 'verify_setting=kept') {
     throw 'The upgrade did not retain the installation or settings.'
 }
 if ((Get-FileHash -LiteralPath (Join-Path $assets 'calibration.txt')).Hash -ne $oldCalibration) {
@@ -277,8 +280,8 @@ if ($backup.Count -ne 1 -or (Get-FileHash -LiteralPath $backup[0].FullName).Hash
 if ((Get-Content -LiteralPath (Join-Path $target 'unrelated.txt')) -ne 'unchanged') {
     throw 'The upgrade affected an unrelated file.'
 }
-if (!(Test-Path -LiteralPath (Join-Path $assets 'radar_renderer.exe'))) {throw 'Missing independent renderer'}
-if (!(Test-Path -LiteralPath (Join-Path $assets 'radar_reader.exe'))) {throw 'Missing visual radar helper'}
+if (Test-Path -LiteralPath (Join-Path $assets 'radar_renderer.exe')) {throw 'Legacy renderer retained'}
+if (Test-Path -LiteralPath (Join-Path $assets 'radar_reader.exe')) {throw 'Legacy radar reader retained'}
 if (!(Test-Path -LiteralPath (Join-Path $assets 'AutoUpdate.ps1'))) {throw 'Missing updater'}
 if (!(Test-Path -LiteralPath (Join-Path $assets 'UpdateManager.ps1'))) {throw 'Missing update manager'}
 foreach($n in @('AutoUpdate.ps1','UpdateManager.ps1')){
@@ -295,9 +298,9 @@ foreach ($f in @('tools/AutoUpdate.ps1','tools/Manager-220.ps1')) {
     [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $f),[ref]$tokens,[ref]$errors)|Out-Null
     if($errors.Count){throw ($errors|Out-String)}
 }
-Write-Host '2.1.6 -> 2.2.0 upgrade verified: binary, backup, calibration, settings, updater scripts.'
-if($settings -notmatch 'auto_update=1' -or $settings -notmatch 'radar_visual=1' -or $settings -match 'hud_toggle_key'){throw 'Mandatory feature migration failed'}
-if(!(Test-InstallVersion '2.1.6' '2.2.0') -or (Test-InstallVersion '2.3.0' '2.2.0')){throw 'Migration version guard failed'}
+Write-Host '2.1.6 -> 2.2.1 upgrade verified: binary, backup, calibration, settings, updater scripts.'
+if($settings -notmatch 'auto_update=1' -or $settings -match 'radar_visual=' -or $settings -match 'hud_toggle_key'){throw 'Mandatory feature migration failed'}
+if(!(Test-InstallVersion '2.1.6' '2.2.1') -or (Test-InstallVersion '2.3.0' '2.2.1')){throw 'Migration version guard failed'}
 # Manual package: exactly two visible entries. The old updater continues to
 # receive its canonical root manifest and payload in its separate technical ZIP.
 $manual=Join-Path $root 'manual-layout'
@@ -315,14 +318,14 @@ if($manualRelease.asi_sha256 -ne $verified.asi_sha256){throw 'Manual and updater
 $upgradeOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $target)
 if($LASTEXITCODE -ne 0 -or $upgradeOutput -notcontains 'BVINSTALL UPDATE 2.1.6'){throw 'Graphical installer backend migration or update status failed'}
 Write-Host ($upgradeOutput -join [Environment]::NewLine)
-if((Inspect $target).Version -ne '2.2.0' -or (Get-Heartbeat (Inspect $target))){throw 'GUI migration did not preserve settings'}
+if((Inspect $target).Version -ne '2.2.1' -or (Get-Heartbeat (Inspect $target))){throw 'GUI migration did not preserve settings'}
 if((Get-FileHash -LiteralPath (Join-Path $assets 'calibration-v2212.txt')).Hash -ne $oldV2212){throw 'GUI migration lost calibration'}
-if((Get-Content -LiteralPath (Join-Path $assets 'update-notice.txt') -Raw).Trim() -ne '2.1.6 2.2.0'){throw 'GUI migration notification missing'}
+if((Get-Content -LiteralPath (Join-Path $assets 'update-notice.txt') -Raw).Trim() -ne '2.1.6 2.2.1'){throw 'GUI migration notification missing'}
 $fresh=Join-Path $fixture 'fresh mods'
 New-Item -ItemType Directory -Path $fresh | Out-Null
 New-Item -ItemType File -Path (Join-Path $fresh 'ViceHook.dll') | Out-Null
 $freshOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $fresh)
-if($LASTEXITCODE -ne 0 -or (Inspect $fresh).Version -ne '2.2.0' -or $freshOutput -notcontains 'BVINSTALL FRESH'){throw 'Fresh GUI install or status failed'}
+if($LASTEXITCODE -ne 0 -or (Inspect $fresh).Version -ne '2.2.1' -or $freshOutput -notcontains 'BVINSTALL FRESH'){throw 'Fresh GUI install or status failed'}
 Write-Host ($freshOutput -join [Environment]::NewLine)
 $repairOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $fresh)
 if($LASTEXITCODE -ne 0 -or $repairOutput -notcontains 'BVINSTALL REPAIR'){throw 'Same-version repair status failed'}
@@ -356,8 +359,8 @@ $update=Join-Path $root 'update-layout'
 New-Item -ItemType Directory -Path $update|Out-Null
 Copy-Item -LiteralPath $manifest[0].FullName -Destination (Join-Path $update 'release.json')
 Copy-Item -LiteralPath $payload -Destination (Join-Path $update 'payload') -Recurse
-$updateZip='GTA-VI-Better-Vitals-2.2.0-Windows.zip'
-$manualZip='GTA-VI-Better-Vitals-2.2.0-Setup.zip'
+$updateZip='GTA-VI-Better-Vitals-2.2.1-Windows.zip'
+$manualZip='GTA-VI-Better-Vitals-2.2.1-Setup.zip'
 Compress-Archive -Path (Join-Path $update '*') -DestinationPath "delivery/$updateZip"
 Compress-Archive -Path (Join-Path $manual '*') -DestinationPath "delivery/$manualZip"
 foreach($zip in @($updateZip,$manualZip)){
@@ -374,3 +377,4 @@ Write-Host 'Manual ZIP only Setup.exe and Resources; legacy updater root verifie
 
 # All assertions succeeded. Expected uninstall refusals returned nonzero.
 exit 0
+

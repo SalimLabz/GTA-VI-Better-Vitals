@@ -1,9 +1,8 @@
 //! ViceHook 0.18 C ABI, Windows x64 only. All native calls run on its script fiber.
-use crate::{core::*,ui::Ui,render_link::{self,Draw,RenderLink}};
+use crate::{core::*,ui::{Ui,NativeHud},native_hud::{NativeBonus,Slot}};
 use std::cell::RefCell;
 use std::{ffi::{c_void,c_char,CString},path::PathBuf,sync::atomic::{AtomicU32,AtomicUsize,Ordering as O},time::Instant};
 type Module=*mut c_void;
-type Key=extern "C" fn(u32,u16,u8,i32,i32,i32,i32);
 type Event=extern "C" fn(*const c_char,*const c_char,*mut c_void);
 #[link(name="kernel32")]
 extern "system" {fn GetModuleHandleA(n:*const c_char)->Module;fn GetProcAddress(m:Module,n:*const c_char)->*mut c_void;fn GetModuleFileNameW(m:Module,b:*mut u16,n:u32)->u32;}
@@ -12,7 +11,7 @@ macro_rules! api {($($f:ident:$t:ty=$n:literal),+)=>{struct Api{$($f:$t,)+}impl 
 api!{
  wait:extern "C" fn(u32)="scriptWait",init:extern "C" fn(u64)="nativeInit",push:extern "C" fn(u64)="nativePush64",call:extern "C" fn()->*const u64="nativeCall",
  exists:extern "C" fn(u64)->i32="nativeExists",version:extern "C" fn()->u32="getHookVersion",build:extern "C" fn()->u32="getGameVersion",base:extern "C" fn()->usize="getGameBase",
- log:extern "C" fn(*const c_char)="logLine",view:extern "C" fn()->i32="gameInView",key:extern "C" fn(Key)="keyboardHandlerRegister",
+ log:extern "C" fn(*const c_char)="logLine",view:extern "C" fn()->i32="gameInView",
  texture:extern "C" fn(*const c_char)->i32="createTexture",draw:extern "C" fn(i32,f32,f32,f32,f32,f32)="drawImage",preload:extern "C" fn(*const i32,i32)="preloadTextures"
 }
 const PLAYER:u64=0x6471F11FF69D8A77;const EXISTS:u64=0xD1F0E9882BD42914;const DEAD:u64=0x18AFB44582A4E077;const MODEL:u64=0x6DEF2C9A2589560C;
@@ -23,19 +22,15 @@ const UNDERWATER:u64=0xAC66D0CB3FDB7965;const BREATH_REMAINING:u64=0x25E96F6F9C8
 const LOADING_ACTIVE:u64=0x6F9A64F38E2B40A7; // DLC::GET_IS_LOADING_SCREEN_ACTIVE()->BOOL
 const ATTRIBUTE_RANK:u64=0xD6FBF21F5B371DC1;
 const ABILITY:u64=0xA062B76B21937A68;const FOCUS:u64=0xCB46515410D66217;
-const FOV:u64=0x311391AF095691A5;const AIM:u64=0x46F61F889670BA90;const CINEMA:u64=0xCE552407408387F8;const GAME_CAM:u64=0xB7CB1BED799F158E;const FADED:u64=0x20D007B80AB8D37F;const TIMER:u64=0x582C0998B0981713;
-const ITEM:u64=0x390A1492955C235D;const TASK:u64=0x0742F4121381B7F0;
+const CINEMA:u64=0xCE552407408387F8;const FADED:u64=0x20D007B80AB8D37F;const TIMER:u64=0x582C0998B0981713;
 const REQUIRED:[u64;10]=[PLAYER,EXISTS,DEAD,MODEL,HEALTH,MAX_HEALTH,STAMINA,MAX_STAMINA,ABILITY,FOCUS];
-static MODULE:AtomicUsize=AtomicUsize::new(0);static KEYS:AtomicU32=AtomicU32::new(0);static MENU:AtomicU32=AtomicU32::new(0);static REGISTERED:AtomicU32=AtomicU32::new(0);static SOUND:AtomicU32=AtomicU32::new(0);
+static MODULE:AtomicUsize=AtomicUsize::new(0);static MENU:AtomicU32=AtomicU32::new(0);static SOUND:AtomicU32=AtomicU32::new(0);
 static SLOW_OPTIONAL:AtomicU32=AtomicU32::new(0);
-extern "C" fn key(k:u32,_:u16,_:u8,_:i32,_:i32,was:i32,up:i32){if was==0&&up==0{let flags=key_flags(k);if flags!=0{KEYS.fetch_or(flags,O::Relaxed);}}}
 extern "C" fn opened(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(1,O::Relaxed);}
 extern "C" fn closed(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(0,O::Relaxed);}
 #[no_mangle] pub extern "system" fn DllMain(m:Module,reason:u32,_:*mut c_void)->i32 {unsafe{
  if reason==1{MODULE.store(m as usize,O::Relaxed);if let Some(f)=sym::<extern "C" fn(Module,extern "C" fn())>(b"scriptRegister\0"){f(m,run);}}
  else if reason==0{
-  render_link::stop_global();
-  if REGISTERED.swap(0,O::Relaxed)!=0{if let Some(f)=sym::<extern "C" fn(Key)>(b"keyboardHandlerUnregister\0"){f(key);}}
   if let Some(f)=sym::<extern "C" fn(Module)>(b"scriptUnregister\0"){f(m);}
   // One-shot sounds are automatically stopped by ViceHook on reload.
  }
@@ -65,13 +60,12 @@ const ASSETS:[&str;75]=["base","critical_fill","critical_icon","loss","notch","c
  "gold_focus_icon","gold_focus_fill","gold_focus_join","gold_focus_bonus","gold_focus_bonus_join","gold_focus_gain_icon",
  "armor_left","armor_body","armor_right",
  "health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right","oxygen_fill","oxygen_icon","oxygen_loss_icon","oxygen_gain_icon","focus_flash_right","focus_normal_right","gold_focus_normal_right","focus_bonus_flash_right","health_normal_right","gold_health_normal_right","stamina_normal_right","gold_stamina_normal_right","oxygen_join","oxygen_right","critical_right"];
-struct Art([i32;75],RefCell<Vec<Draw>>);
+struct Art([i32;75]);
 impl Art{
- fn load(a:&Api)->Option<Self>{let mut ids=[0;75];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}(a.preload)(ids.as_ptr(),75);Some(Self(ids,RefCell::new(Vec::with_capacity(64))))}
- #[inline] fn draw(&self,_a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=60|65|66|68..=73){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{self.1.borrow_mut().push(Draw{id:id as u32,x,y,w,h,alpha});}}
+ fn load(a:&Api)->Option<Self>{let mut ids=[0;75];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}(a.preload)(ids.as_ptr(),75);Some(Self(ids))}
+ #[inline] fn draw(&self,a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=60|65|66|68..=73){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{(a.draw)(self.0[id],x/1920.,y/1080.,w/1920.,h/1080.,alpha);}}
  fn cap(&self,a:&Api,body:usize,cap:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let r=w.min(if matches!(cap,3|8|13|20|27|36|42|48|55|57|59|64..=71|73|74){4.}else{2.});self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);}
  fn frame(&self,a:&Api,g:&[Gauge;3],d:&Damage,display:[f32;2],armor:&Armor,oxygen:&OxygenMeter,oxygen_display:f32,now:u64,hud_alpha:f32,beat:Option<u64>,theme:ThemeVisual){
-  self.1.borrow_mut().clear();
   let (shift,armor_y,armor_h)=armor_layout(armor.opacity);
   let fill_y=1056.-shift;
   let icon_y=1055.-shift;
@@ -153,9 +147,7 @@ impl Art{
    }
   }
  }
- fn replay(&self,a:&Api,alpha:f32){
-  for d in self.1.borrow().iter(){if d.alpha*alpha>0.005{(a.draw)(self.0[d.id as usize],d.x/1920.,d.y/1080.,d.w/1920.,d.h/1080.,d.alpha*alpha);}}
- }
+
 }
 type Play=extern "C" fn(*const c_char,f32,i32)->u32;type Stop=extern "C" fn(u32);type Volume=extern "C" fn(u32,f32);
 struct Audio{api:Option<(Play,Stop,Volume)>,beat:Option<u64>,recover:Option<u64>,last_vol:u64}
@@ -169,27 +161,18 @@ impl Audio{
   else if t>0.&&now-self.last_vol>=50{self.last_vol=now;if let Some((_,_,v))=self.api{let id=SOUND.load(O::Relaxed);if id!=0{v(id,gain);}}}
  }
 }
-#[derive(Default)] struct Context{inspect:Latch,cam:Latch,free_fov:Option<f32>,entry_fov:Option<f32>,fov_at:u64,game_time:Option<u64>,changed:u64,black:bool,cinema:bool,paused:bool}
+// Direct hard-hide signals only: no inferred camera, FOV or item inspection.
+#[derive(Default)] struct Context{game_time:Option<u32>,changed:u64,black:bool,cinema:bool,paused:bool}
 impl Context{
- fn sample(&mut self,a:&Api,p:[u64;2],now:u64,optional:&[bool;6],stable:bool,ui_busy:bool){
+ fn sample(&mut self,a:&Api,now:u64,optional:&[bool;3]){
   if optional[0]{self.black=a.boolean(FADED,&[])==Some(true);}
-  let game=if optional[1]{a.boolean(GAME_CAM,&[])}else{None};
-  let cinema=if optional[2]{a.boolean(CINEMA,&[])}else{None};self.cinema=cinema==Some(true);
-  self.cam.step(game.map(|v|!v),now,250,1000);
-  if optional[3]{if let Some(t)=a.u(TIMER,&[]).map(|v|v as u32 as u64){if self.game_time!=Some(t){self.changed=now;self.game_time=Some(t);}self.paused=now.saturating_sub(self.changed)>=350;}}
-  if !stable{return}
-  let state=if optional[4]{a.u(ITEM,&p).map(|v|v as u32)}else{None};
-  if state==Some(0x949C9049){
-   if !self.inspect.active{let f=a.f(FOV,&[]);self.entry_fov=f.filter(|f|self.free_fov.is_some_and(|b|(f-b).abs()>=1.5)&&now.saturating_sub(self.fov_at)<3000);}
-   self.inspect.step(Some(true),now,850,5000);
-  }else if self.inspect.active{
-   let task=if optional[5]{a.boolean(TASK,&[p[0],p[1],0])}else{None};
-   let hold=state==Some(0)&&now.saturating_sub(self.inspect.last_evidence())<2000&&self.entry_fov.is_some_and(|e|a.f(FOV,&[]).is_some_and(|v|(e-v).abs()<=1.)&&a.boolean(AIM,&[])==Some(false));
-   let actual=state.is_some_and(|v|v!=0)||task==Some(true);
-   let evidence=if actual{Some(true)}else if hold{None}else if state==Some(0){Some(false)}else{None};
-   self.inspect.step(evidence,now,850,5000);if !self.inspect.active{self.entry_fov=None;}
-  }else if state==Some(0)&&!ui_busy&&!self.cinema&&!self.cam.active&&now>=self.fov_at+1000{self.free_fov=a.f(FOV,&[]);self.fov_at=now;}
-  // Neither dialogue nor RMB is a reliable radar-hide signal.
+  if optional[1]{self.cinema=a.boolean(CINEMA,&[])==Some(true);}
+  if optional[2]{
+   if let Some(t)=a.u(TIMER,&[]).map(|v|v as u32){
+    if self.game_time!=Some(t){self.changed=now;self.game_time=Some(t);}
+    self.paused=now.saturating_sub(self.changed)>=350;
+   }
+  }
  }
 }
 // Observed maximum changes require continuous, boost-free evidence before promotion.
@@ -396,69 +379,64 @@ extern "C" fn run(){
  let Some(dir)=directory()else{return};let Some(art)=Art::load(&a)else{return};
  crate::updater::start(&dir);
  let mut notice=UpdateNotice::load(&a,&dir);
- let renderer=RenderLink::new(&dir);let mut legacy_radar=if renderer.is_none(){Some(crate::radar_link::RadarLink::new(&dir))}else{None};let mut soft_filter=SoftVisibility::default();let mut prior_radar=0;let mut prior_external=false;
+
  let settings=std::fs::read_to_string(dir.join("settings.ini")).unwrap_or_default();
  let enabled=!settings.lines().any(|l|l.trim()=="heartbeat=0");
- let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();
- let optional=[FADED,GAME_CAM,CINEMA,TIMER,ITEM,TASK].map(|id|(a.exists)(id)!=0);
- if [FOV,AIM].iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: context natives missing; not started.");return}
- (a.key)(key);REGISTERED.store(1,O::Relaxed);
+ let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut native=NativeHud::new(&ui);let mut bonus_bases:[NativeBonus;3]=std::array::from_fn(|_|NativeBonus::default());
+ let optional=[FADED,CINEMA,TIMER].map(|id|(a.exists)(id)!=0);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.0 loaded (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; native fallback only."});
- let start=Instant::now();let mut reveal=Reveal::default();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.1 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
+ let start=Instant::now();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
  let mut armor_probe=ArmorProbe::default();let mut oxygen=OxygenMeter::default();let mut next_oxygen=0;let mut oxygen_supported=[UNDERWATER,BREATH_REMAINING,BREATH_CONSUMED].into_iter().all(|id|(a.exists)(id)!=0);let mut oxygen_diag=0;let mut oxygen_diag_next=0;let mut oxygen_was=false;
  a.message(&format!("Better Vitals Armor: native availability total_and_max={}",armor_supported));
  a.message(&format!("Better Vitals Adrenaline: native availability {:?}",adrenaline_supported));
- let diag=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="radar_diagnostic=0")).unwrap_or(true);let mut previous_ui=None;let mut diag_count=0;let mut diag_next=0;let mut focus_diag=None;
+ let diag=std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="radar_diagnostic=0")).unwrap_or(true);let mut previous_ui=None;let mut previous_native=None;let mut diag_count=0;let mut diag_next=0;let mut focus_diag=None;
  let mut ranked=RankedFocus::default();let mut next_rank=0;let mut native_ranks=[None;2];let mut next_native_rank=0;
  let mut rank_enabled=(a.exists)(ATTRIBUTE_RANK)!=0&&std::fs::read_to_string(dir.join("settings.ini")).map(|s|!s.lines().any(|l|l.trim()=="focus_rank=0")).unwrap_or(true);
  let mut native_rank_enabled=(a.exists)(ATTRIBUTE_RANK)!=0;
  let mut rank_diag=None;let mut rank_diag_count=0;
- let mut health_session=HealthSession::default();
+ 
  let mut loading_enabled=(a.exists)(LOADING_ACTIVE)!=0;let mut loading=None;let mut next_loading=0;let mut startup=StartupGate::default();
- a.message(&format!("BV health session tracking active; loading native={loading_enabled}"));
+ a.message(&format!("BV native bonus tracking active; loading native={loading_enabled}"));
  a.message(&format!("BV Focus: rank-33 capacity reader enabled={rank_enabled}"));
- let mut perf=TickPerf::default();let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];let mut prehide=0;
+ let mut perf=TickPerf::default();let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];
  loop{
   let tick_start=Instant::now();
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
-  let keys=KEYS.swap(0,O::Relaxed);
-  if keys&2!=0{prehide=now+800;}
-  let ui_start=Instant::now();ui.tick(now);let ui_us=ui_start.elapsed().as_micros();
+  let ui_start=Instant::now();ui.tick(now);let native_state=native.tick(now);let ui_us=ui_start.elapsed().as_micros();
   let context_start=Instant::now();
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
-   if new!=p||!good{if !startup.ready(){loading=None;next_loading=0;}p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=OxygenMeter::default();next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();reveal=Reveal::default();max=[None;2];health_session=HealthSession::default();next_max=0;next_sample=0;}
+   if new!=p||!good{if !startup.ready(){loading=None;next_loading=0;}p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=OxygenMeter::default();next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();max=[None;2];bonus_bases=std::array::from_fn(|_|NativeBonus::default());next_max=0;next_sample=0;}
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
-   cx.sample(&a,p,now,&optional,good,ui.hard||ui.soft);
+   cx.sample(&a,now,&optional);
   }
   let context_us=context_start.elapsed().as_micros();
-  let mut wheel=ui.wheel;
-  let blocking=!valid||MENU.load(O::Relaxed)!=0||now<prehide||ui.explicit_hard||cx.black||cx.cinema;
-  let (mut hard,mut soft)=hud_visibility(blocking,ui.hard||ui.soft||cx.cam.active||cx.paused,cx.inspect.active,wheel);
-  soft=soft_filter.step(soft,hard,wheel,now);
-  let fallback_hidden=hard||soft;
-  let (healthy,external,mut visual_radar)=renderer.as_ref().map(|r|r.status()).unwrap_or((false,false,0));
-  if healthy{legacy_radar=None;}else if now>5000&&legacy_radar.is_none(){legacy_radar=Some(crate::radar_link::RadarLink::new(&dir));}
-  if let Some(r)=&mut legacy_radar{visual_radar=r.tick(now);}
-  if external!=prior_external{a.message(if external{"BV independent renderer ready"}else{"BV independent renderer unavailable; native overlay fallback"});prior_external=external;}
-  if visual_radar!=prior_radar{a.message(&format!("BV visual radar: {visual_radar} (0 unavailable, 1 hidden, 2 visible, 3 radio)"));prior_radar=visual_radar;}
-  if visual_radar==3{wheel=false;hard=blocking;soft=true;}else if !wheel && visual_radar!=0{hard=blocking;soft=visual_radar==1;}
-  if diag&&diag_count<240&&now>=diag_next {let current=(ui.observed,blocking,soft,wheel,cx.inspect.active);if previous_ui!=Some(current){a.message(&format!("BV radar diagnostic: {:?} blocking={} generic={} wheel={} item={}",current.0,blocking,soft,wheel,current.4));previous_ui=Some(current);diag_count+=1;diag_next=now+250;}}
   let visible=(a.view)()!=0;
-  if !startup.ready()&&valid&&now>=next_loading&&loading_enabled{
+  if now>=next_loading&&loading_enabled{
    next_loading=now+250;let t=Instant::now();loading=a.boolean(LOADING_ACTIVE,&[]);
-   if t.elapsed().as_micros()>5000{loading_enabled=false;loading=None;a.message("BV loading native slow; visual startup gate only");}
+   if t.elapsed().as_micros()>5000{loading_enabled=false;loading=None;a.message("BV loading native slow; native HUD startup gate only");}
+  }
+  let wheel=ui.wheel;
+  let blocking=!valid||MENU.load(O::Relaxed)!=0||ui.explicit_hard||cx.black||cx.cinema||(cx.paused&&!wheel);
+  let hard=blocking||native_state.radar==Slot::Unknown||native_state.navigation==Slot::Visible||loading==Some(true);
+  let soft=!native_state.show(hard,wheel);
+  if diag&&diag_count<240&&now>=diag_next {
+   let current=(ui.observed,blocking,soft,wheel);
+   if previous_ui!=Some(current)||previous_native!=Some(native_state){
+    a.message(&format!("BV native HUD: {:?} blocking={} visible={} wheel={} screens={:?}",native_state,hard,!soft,wheel,current.0));
+    previous_ui=Some(current);previous_native=Some(native_state);diag_count+=1;diag_next=now+250;
+   }
   }
   let was_ready=startup.ready();
-  let started=startup.step(now,valid&&visible&&!blocking&&!wheel,loading,visual_radar==2,!healthy&&visual_radar==0&&!fallback_hidden&&now.saturating_sub(stable_at)>=5000);
+  let started=startup.step(now,valid&&visible&&!hard&&!wheel,loading,native_state.radar==Slot::Visible,false);
   if started&&!was_ready{a.message("BV startup gate: gameplay HUD confirmed");}
-  let alpha=if !started{0.}else if visual_radar!=0&&!blocking&&visible{reveal.tracked(wheel||visual_radar==2)}else{reveal.step(hard||!visible,soft,wheel,now)};
+  let alpha=if started&&visible&&native_state.show(hard,wheel){1.}else{0.};
   let vitals_start=Instant::now();
-  if started&&now>=next_sample&&!hard&&(!soft||wheel)&&visible {
+  if started&&now>=next_sample&&!hard&&!soft&&visible {
    next_sample=now+75;
    if now>=next_max||(native_rank_enabled&&now>=next_native_rank){next_max=now+150;max=[a.i(MAX_HEALTH,&[p[0],p[1],0]),a.f(MAX_STAMINA,&p)];
    }
@@ -482,33 +460,38 @@ extern "C" fn run(){
    }
    if now.saturating_sub(stable_at)>=5000 {adrenaline.sample(&a,p,now,max,focus,ranked.capacity().unwrap_or(cal.last[2]),adrenaline_supported);}
    let old_bases=cal.last;
-   let focus_boost=gauges[2].known&&gauges[2].split<0.999;
-   // Do not write inferred rank capacity into the old fallback calibration.
-   let mut bases=cal.bases(model,max,if ranked.capacity().is_none(){focus}else{None},adrenaline.state.gold,false,now,native_ranks,focus_boost);
-   bases[0]=health_session.update(max[0],native_ranks[0],adrenaline.state.gold,now).unwrap_or(0.);cal.last[0]=bases[0];
-   if let Some(cap)=ranked.capacity(){bases[2]=cap;}
-   if diag&&diag_count<240&&focus_diag!=Some((model,bases[2])){focus_diag=Some((model,bases[2]));a.message(&format!("BV focus model={model} raw={focus:?} base={}",bases[2]));diag_count+=1;}
-   if old_bases[0]!=bases[0]{damage=Damage::default();}
    let values=[a.i(HEALTH,&p),a.f(STAMINA,&p),focus];
+   // Capacity reads remain native. Only a verified panel flag permits a reserve.
+   // Legacy focus calibration is constrained to explicitly unboosted samples.
+   let flags=native_state.bonuses;
+   let fallback=cal.bases(model,[if flags[0]==Some(false){max[0]}else{None},if flags[1]==Some(false){max[1]}else{None}],
+     if ranked.capacity().is_none()&&flags[2]==Some(false){focus}else{None},
+     adrenaline.state.gold,false,now,native_ranks,flags[2]!=Some(false));
+   let mut bases=[0.;3];
    for (i,v) in values.into_iter().enumerate(){
     let cap=if i<2{max[i]}else{None};
-    // Current health can advance one native sample before its cap (e.g. 100/50).
-    // Hold the last coherent health display until the next total-cap read.
     if i==0&&matches!((v,cap),(Some(raw),Some(m)) if raw>m+0.01){next_max=0;continue;}
-    gauges[i].update(v,cap,bases[i],now);
+    let rank_base=if i==2{ranked.capacity().or_else(||(flags[2]==Some(false)).then_some(fallback[2]))}else{None};
+    if let Some((base,total))=bonus_bases[i].capacities(flags[i],v,cap,rank_base){
+     bases[i]=base;
+     gauges[i].update(v.map(|n|n.min(total)),Some(total),base,now);
+    }else{gauges[i].known=false;}
    }
+   cal.last=bases;
+   if old_bases[0]!=bases[0]{damage=Damage::default();}
+   if diag&&diag_count<240&&focus_diag!=Some((model,bases[2])){focus_diag=Some((model,bases[2]));a.message(&format!("BV focus model={model} raw={focus:?} base={}",bases[2]));diag_count+=1;}
    let fills=[gauges[0].fill,gauges[1].fill,gauges[2].fill];
    if diag&&rank_diag_count<120&&rank_diag!=Some((model,ranked.rank,max,bases,native_ranks,gauges.map(|g|g.split))){
     rank_diag=Some((model,ranked.rank,max,bases,native_ranks,gauges.map(|g|g.split)));rank_diag_count+=1;
     a.message(&format!("BV vitals model={model} special_max_rank={:?} rank_capacity={:?} raw={values:?} native_max={max:?} base={bases:?} fill={fills:?} splits={:?} native_ranks={native_ranks:?} boost={}",ranked.rank,ranked.capacity(),gauges.map(|g|g.split),adrenaline.state.gold));
    }
   }
-  if oxygen_supported&&started&&valid&&visible&&!hard&&(!soft||wheel)&&now>=next_oxygen{
+  if oxygen_supported&&started&&valid&&visible&&!hard&&!soft&&now>=next_oxygen{
    next_oxygen=now+150;let t=Instant::now();
    let underwater=a.boolean(UNDERWATER,&p);
-   let recovering=oxygen.ratio().is_some();
-   let (r,c)=if underwater==Some(true)||(underwater==Some(false)&&recovering){(a.f(BREATH_REMAINING,&p),a.f(BREATH_CONSUMED,&p))}else{(None,None)};
-   oxygen.observe(underwater,oxygen_ratio(true,r,c),now);
+   let recovering=oxygen.ratio().is_some();let oxygen_slot=native_state.oxygen==Slot::Visible;
+   let (r,c)=if underwater==Some(true)||oxygen_slot||(underwater==Some(false)&&recovering){(a.f(BREATH_REMAINING,&p),a.f(BREATH_CONSUMED,&p))}else{(None,None)};
+   oxygen.observe_native(underwater,oxygen_ratio(true,r,c),oxygen_slot,now);
    if t.elapsed().as_micros()>5000{oxygen_supported=false;oxygen=OxygenMeter::default();a.message("BV oxygen: slow read; disabled until restart");}
    if oxygen_diag<60&&(((underwater==Some(true)||recovering)&&(now>=oxygen_diag_next||!oxygen_was&&underwater==Some(true)))||(oxygen_was&&underwater!=Some(true))||(recovering&&oxygen.ratio().is_none())){
     oxygen_diag+=1;oxygen_diag_next=now+1000;a.message(&format!("BV oxygen: underwater={underwater:?} remaining={r:?} consumed={c:?} ratio={:?}",oxygen.ratio()));
@@ -522,20 +505,15 @@ extern "C" fn run(){
   }else{armor_probe.pause();}
   let armor_us=armor_start.elapsed().as_micros();let draw_start=Instant::now();
   let drawn=alpha>0.&&gauges[0].known;
-  let animate=started&&valid&&visible&&!hard&&(!soft||wheel);
+  let animate=started&&valid&&visible&&!hard&&!soft;
   if drawn{armor.step(dt);audio.step(gauges[0].ratio,now);}else{audio.reset();}
   if animate{damage.step(&gauges[0],dt,now);}else{damage=Damage::default();damage.step(&gauges[0],0,now);focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();}
   let display=[stamina_visual.step(&gauges[1],dt),focus_visual.step(&gauges[2],dt)];
   // The existing oxygen state still owns the slot and the 150ms full hold.
   // A separate visual deadline ensures a full blue frame before handoff.
   let oxygen_display=oxygen_visual.step_value(oxygen.ratio(),1.,dt,27.,Some(120));
-  if started&&gauges[0].known&&valid{
-   art.frame(&a,&gauges,&damage,display,&armor,&oxygen,oxygen_display,now,1.,audio.beat,adrenaline.state.visual(now));
-   if !external&&drawn{art.replay(&a,alpha);}
-  }else{art.1.borrow_mut().clear();}
-  if let Some(r)=&renderer{
-   let flags=render_link::ON|(if !started||blocking||!visible{render_link::HARD}else{0})|(if fallback_hidden{render_link::SOFT}else{0})|(if wheel{render_link::WHEEL}else{0})|(if external{render_link::EXTERNAL}else{0});
-   r.publish(flags,&art.1.borrow());
+  if drawn&&valid{
+   art.frame(&a,&gauges,&damage,display,&armor,&oxygen,oxygen_display,now,alpha,audio.beat,adrenaline.state.visual(now));
   }
   if notice.as_mut().is_some_and(|n|n.draw(&a,now,drawn&&!hard&&!soft&&visible)){notice=None;}
   cal.save(now);
@@ -586,4 +564,5 @@ mod recovery_2210_tests{
   std::fs::remove_dir_all(root).unwrap();
  }
 }
+
 

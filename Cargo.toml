@@ -1,7 +1,8 @@
 [package]
 name = "better-vitals"
-version = "2.2.0"
+version = "2.2.1"
 edition = "2021"
+autobins = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 [profile.release]
@@ -10,4 +11,5 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
 
