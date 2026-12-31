@@ -1,13 +1,19 @@
-## GTA VI Better Vitals 2.0 — Stable
+# Better Vitals 3.0.0
 
-Native Rust rewrite with lower measured callback overhead, improved HUD contrast, separate blue armor, gold adrenaline sweep and pulses, and corrected phone-call visibility. The existing boost, damage, icon feedback, fading and optional heartbeat features are retained.
+## Native HUD and visibility
+- In-process Rust HUD renderer using VISE's native HUD callback and native gameplay/radar state.
+- HUD hides with the minimap, during loading, covered screens and menus; an independent freshness gate prevents stale gameplay frames from appearing over pause.
+- No screen capture, external HUD helper or mod hotkeys. The existing installer and automatic updater are retained.
 
-### Setup
-Extract the Windows ZIP and run **Install GTA VI Better Vitals.cmd**. Choose your launcher and Heartbeat or Silent. Update and uninstall utilities are included.
+## Vitals and bonus animations
+- Redesigned bonus depletion and refill for health, stamina and focus.
+- The bonus notch disappears when its filled reserve is depleted. Normal refill reaches the end of the bar before the bonus rebuilds from right to left, moving the notch.
+- Smooth transitions, continuous rounded fills and antialiased HUD icons, including warning and bonus variants.
+- Existing native bonus detection, character-specific vitals, oxygen recovery and armor behavior retained.
 
-> [!IMPORTANT]
-> Settings → Interface → Player / Vehicle Status → **Player Vitals: Off (None)**. Keep the minimap enabled.
+## Update notification and installer
+- New rounded purple Better Vitals update card with the official BV logo, bold title, green success check, and smooth slide/fade animation.
+- Graphically drawn arrow between old and new version numbers fixes the missing-glyph question mark.
+- Plug-and-play installation, update and uninstall with previous settings preserved.
 
-Lua 1.3 and Rust were tested in-game: the Rust build measured about 86% less callback work on the comparable coarse timer; 18 Rust regression tests passed. VODKA gameplay validation completed. Performance varies by system.
-
-[Full README and previews](https://github.com/SalimLabz/GTA-VI-Better-Vitals) · [Changelog](https://github.com/SalimLabz/GTA-VI-Better-Vitals/blob/main/CHANGELOG.md) · [Report a bug](https://github.com/SalimLabz/GTA-VI-Better-Vitals/issues/new/choose)
+Compatibility: full native HUD rendering and independent pause handling require the supported VISE HUD callback. Legacy ViceHook fallback remains available; its independent pause behavior is not guaranteed. Gameplay test recommended before declaring stable.
