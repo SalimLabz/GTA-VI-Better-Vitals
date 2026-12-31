@@ -24,17 +24,18 @@ const ATTRIBUTE_RANK:u64=0xD6FBF21F5B371DC1;
 const ABILITY:u64=0xA062B76B21937A68;const FOCUS:u64=0xCB46515410D66217;
 const CINEMA:u64=0xCE552407408387F8;const FADED:u64=0x20D007B80AB8D37F;const TIMER:u64=0x582C0998B0981713;
 const REQUIRED:[u64;10]=[PLAYER,EXISTS,DEAD,MODEL,HEALTH,MAX_HEALTH,STAMINA,MAX_STAMINA,ABILITY,FOCUS];
-static MODULE:AtomicUsize=AtomicUsize::new(0);static MENU:AtomicU32=AtomicU32::new(0);static SOUND:AtomicU32=AtomicU32::new(0);
+static MODULE:AtomicUsize=AtomicUsize::new(0);static REGISTERED:AtomicU32=AtomicU32::new(0);static MENU:AtomicU32=AtomicU32::new(0);static SOUND:AtomicU32=AtomicU32::new(0);
 static SLOW_OPTIONAL:AtomicU32=AtomicU32::new(0);
 extern "C" fn opened(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(1,O::Relaxed);}
 extern "C" fn closed(_: *const c_char,_:*const c_char,_:*mut c_void){MENU.store(0,O::Relaxed);}
 #[no_mangle] pub extern "system" fn DllMain(m:Module,reason:u32,_:*mut c_void)->i32 {unsafe{
- if reason==1{MODULE.store(m as usize,O::Relaxed);if let Some(f)=sym::<extern "C" fn(Module,extern "C" fn())>(b"scriptRegister\0"){f(m,run);}}
+ if reason==1{MODULE.store(m as usize,O::Relaxed);register_vh_once();}
  else if reason==0{
   if let Some(f)=sym::<extern "C" fn(Module)>(b"scriptUnregister\0"){f(m);}
   // One-shot sounds are automatically stopped by ViceHook on reload.
  }
 }1}
+pub(crate) fn register_vh_once(){unsafe{let m=MODULE.load(O::Relaxed) as Module;if !m.is_null(){if let Some(f)=sym::<extern "C" fn(Module,extern "C" fn())>(b"scriptRegister\0"){if REGISTERED.compare_exchange(0,1,O::AcqRel,O::Relaxed).is_ok(){f(m,run);}}}}}
 thread_local!{static SLOW_LOG:RefCell<Vec<u64>>=RefCell::new(Vec::new());}
 impl Api{
  fn raw(&self,id:u64,a:&[u64])->Option<[u64;2]>{
@@ -64,7 +65,7 @@ const ASSETS:[&str;75]=["base","critical_fill","critical_icon","loss","notch","c
 // widths; destination width remains continuous. No seam between body and end.
 type DrawPart=extern "C" fn(i32,f32,f32,f32,f32,f32,f32,f32,f32,f32);
 const CAP_IDS:[usize;19]=[3,13,20,27,36,42,48,55,57,59,65,66,67,68,69,70,71,73,74];
-struct Art([i32;75],Option<DrawPart>,[i32;19],i32);
+struct Art([i32;75],Option<DrawPart>,[i32;19],i32,RefCell<Vec<crate::render_canvas::Cmd>>);
 impl Art{
  fn load(a:&Api)->Option<Self>{let mut ids=[0;75];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}let part=unsafe{sym::<DrawPart>(b"drawImagePart\0")};
   let mut atlas=[-1;19];
@@ -72,21 +73,22 @@ impl Art{
   else{a.message("BV: drawImagePart unavailable; legacy fill fallback");}
   let clear=(a.texture)(b"BetterVitals/clear_hud.png\0".as_ptr().cast());
   if clear<0{return None}
-  (a.preload)(ids.as_ptr(),75);Some(Self(ids,part,atlas,clear))}
- fn clear(&self,a:&Api){(a.draw)(self.3,34./1920.,1040./1080.,299./1920.,35./1080.,1.);}
+  (a.preload)(ids.as_ptr(),75);Some(Self(ids,part,atlas,clear,RefCell::new(Vec::with_capacity(32))))}
+ fn clear(&self,a:&Api){if crate::vise_render::active(){crate::vise_render::publish(&[],false);return}(a.draw)(self.3,34./1920.,1040./1080.,299./1920.,35./1080.,1.);}
 
- #[inline] fn draw(&self,a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=60|65|66|68..=73){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{(a.draw)(self.0[id],x/1920.,y/1080.,w/1920.,h/1080.,alpha);}}
+ #[inline] fn draw(&self,a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=60|65|66|68..=73){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{if crate::vise_render::active(){self.4.borrow_mut().push(crate::render_canvas::Cmd{tile:id,src:None,dst:[x,y,w,h],alpha});}else{(a.draw)(self.0[id],x/1920.,y/1080.,w/1920.,h/1080.,alpha);}}}
  fn cap(&self,a:&Api,body:usize,cap:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){
   if w<=0.||alpha<=0.005{return}
-  if let (Some(part),Some(i))=(self.1,CAP_IDS.iter().position(|v|*v==cap)){
+  if let Some(i)=CAP_IDS.iter().position(|v|*v==cap){
    let (sx,sw)=crate::core::fill_atlas(w);
    let alpha=if matches!(body,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=60|65|66|68..=73){alpha*0.90}else{alpha};
-   part(self.2[i],sx,2.,sw,68.,x/1920.,y/1080.,w/1920.,h/1080.,alpha);
-  }else{
-   let r=w.min(4.);self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);
+   if crate::vise_render::active(){self.4.borrow_mut().push(crate::render_canvas::Cmd{tile:75+i,src:Some([sx,2.,sw,68.]),dst:[x,y,w,h],alpha});return}
+   if let Some(part)=self.1{part(self.2[i],sx,2.,sw,68.,x/1920.,y/1080.,w/1920.,h/1080.,alpha);return}
   }
+  let r=w.min(4.);self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);
  }
  fn frame(&self,a:&Api,g:&[Gauge;3],d:&Damage,display:[f32;2],armor:&Armor,oxygen:&OxygenMeter,oxygen_display:f32,now:u64,hud_alpha:f32,beat:Option<u64>,theme:ThemeVisual){
+  self.4.borrow_mut().clear();
   let (shift,armor_y,armor_h)=armor_layout(armor.opacity);
   let fill_y=1056.-shift;
   let icon_y=1055.-shift;
@@ -167,6 +169,7 @@ impl Art{
     self.draw(a,53,x+w-2.,y,2.,h,aa);
    }
   }
+  if crate::vise_render::active(){crate::vise_render::publish(&self.4.borrow(),true);}
  }
 
 }
@@ -379,11 +382,12 @@ impl UpdateNotice {
   Some(Self{texture,draw_api,version,start:None,receipt})
  }
  fn draw(&mut self,a:&Api,now:u64,visible:bool)->bool{
-  if !visible{if self.start.is_some_and(|t|now.saturating_sub(t)>=6500){let _=std::fs::remove_file(&self.receipt);return true}return false}
+  if !visible{crate::vise_render::notice(&[],0.);if self.start.is_some_and(|t|now.saturating_sub(t)>=6500){let _=std::fs::remove_file(&self.receipt);return true}return false}
   let start=*self.start.get_or_insert(now);
   let dt=now.saturating_sub(start);
-  if dt>=6500{let _=std::fs::remove_file(&self.receipt);return true}
+  if dt>=6500{crate::vise_render::notice(&[],0.);let _=std::fs::remove_file(&self.receipt);return true}
   let alpha=(dt as f32/250.).min(1.).min((6500-dt)as f32/350.);
+  if crate::vise_render::active(){crate::vise_render::notice(self.version.as_bytes(),alpha);return false}
   if let Some((rect,text,font))=self.draw_api{
    let color=|rgb:u32,a:f32|(rgb<<8)|((a*alpha*255.).round() as u32);
    rect(0.745,0.060,0.235,0.078,color(0x13171D,0.88));
@@ -398,6 +402,7 @@ extern "C" fn run(){
  let Some(a)=(unsafe{Api::load()})else{return};
  if (a.version)()<0x001200||(a.build)()!=1794606036||REQUIRED.iter().any(|id|(a.exists)(*id)==0){a.message("Better Vitals: unsupported hook or game build; not started.");return}
  let Some(dir)=directory()else{return};let Some(art)=Art::load(&a)else{return};
+ if !crate::vise_render::load_art(&dir,(a.base)(),(a.build)()){a.message("BV: VISE canvas artwork invalid or absent; native HUD callback cannot draw.");}
  crate::updater::start(&dir);
  let mut notice=UpdateNotice::load(&a,&dir);
 
@@ -406,7 +411,7 @@ extern "C" fn run(){
  let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut native=NativeHud::new(&ui);let mut bonus_bases:[NativeBonus;3]=std::array::from_fn(|_|NativeBonus::default());
  let optional=[FADED,CINEMA,TIMER].map(|id|(a.exists)(id)!=0);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.2 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.3 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
  let start=Instant::now();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -540,7 +545,7 @@ extern "C" fn run(){
    // A transparent, non-zero-opacity draw requests a repaint of the old HUD
    // area on the loader's next published frame; never touches other mods.
    if was_drawn{was_drawn=false;clear_until=now+500;a.message("BV: hide transition, transparent HUD repaint requested");}
-   if now<clear_until{art.clear(&a);}
+   if crate::vise_render::active(){crate::vise_render::publish(&[],false);}else if now<clear_until{art.clear(&a);}
   }
   if notice.as_mut().is_some_and(|n|n.draw(&a,now,drawn&&!hard&&!soft&&visible)){notice=None;}
   cal.save(now);

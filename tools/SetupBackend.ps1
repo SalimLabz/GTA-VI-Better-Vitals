@@ -15,7 +15,7 @@ try{
     if($info.Conflict){throw 'Unrecognized Better Vitals files found. Nothing was changed.'}
     if($Operation -eq 'Install'){
         $release=Read-Package $Root
-        if($release.version -ne '2.2.2'){throw 'This installer expects the Better Vitals 2.2.2 package.'}
+        if($release.version -ne '2.2.3'){throw 'This installer expects the Better Vitals 2.2.3 package.'}
         if(!(Test-InstallVersion $info.Version $release.version)){throw 'A newer unrelated version is already installed. No files changed.'}
     }elseif(!(($info.Owned -and (Test-Path -LiteralPath $info.Asi -PathType Leaf)) -or $info.Legacy.Count)){throw 'No recognized Better Vitals installation found.'}
     $parent=(Split-Path -Parent $targetPath)+'\'

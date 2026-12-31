@@ -31,7 +31,7 @@ impl Ui {
     // wheel cache. The table identity and matching entry are checked twice.
     // The upstream screen rule uses the same visibility fields; its layout
     // is not restricted to the legacy component vtable.
-    fn covering_screen(&self)->Option<(bool,Option<u32>)>{
+    pub(crate) fn covering_screen(&self)->Option<(bool,Option<u32>)>{
         let (p,n)=self.header()?;
         if n>256{return None;}
         let mut table=[0u8;4096];

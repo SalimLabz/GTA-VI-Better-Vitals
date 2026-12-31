@@ -35,7 +35,7 @@ Set-Content -LiteralPath (Join-Path $target 'unrelated.txt') -Value 'unchanged'
 $binary = Join-Path $payload 'BetterVitals.asi'
 Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/better_vitals.dll' -Destination $binary -Force
 $release = Get-Content -LiteralPath $manifest[0].FullName -Raw | ConvertFrom-Json
-$release.version = '2.2.2'
+$release.version = '2.2.3'
 $release.asi_sha256 = (Get-FileHash -LiteralPath $binary).Hash.ToLowerInvariant()
 $release.files.'BetterVitals.asi' = $release.asi_sha256
 # Keep the original geometry and alpha channel. Reduce saturation by 20%.
@@ -224,6 +224,29 @@ foreach($name in $caps.Keys){if($name -notin @('focus_flash_right','boost_flash'
 # Explicit transparent repaint marker for a HUD hide transition.
 $empty=[Drawing.Bitmap]::new(4,4,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
 try{$empty.Save((Join-Path $art 'clear_hud.png'),[Drawing.Imaging.ImageFormat]::Png)}finally{$empty.Dispose()}
+# Package our existing HUD artwork as bounded straight-alpha BGRA tiles.
+$renderNames=@('base','critical_fill','critical_icon','loss','notch','critical_join','loss_full','loss_join','boost_flash','boost_flash_join','health_icon','health_fill','health_join','health_bonus','health_bonus_join','health_loss_icon','health_gain_icon','stamina_icon','stamina_fill','stamina_join','stamina_bonus','stamina_bonus_join','stamina_loss_icon','stamina_gain_icon','focus_icon','focus_fill','focus_join','focus_bonus','focus_bonus_join','focus_loss_icon','focus_gain_icon','armor_track','armor_fill','gold_health_icon','gold_health_fill','gold_health_join','gold_health_bonus','gold_health_bonus_join','gold_health_gain_icon','gold_stamina_icon','gold_stamina_fill','gold_stamina_join','gold_stamina_bonus','gold_stamina_bonus_join','gold_stamina_gain_icon','gold_focus_icon','gold_focus_fill','gold_focus_join','gold_focus_bonus','gold_focus_bonus_join','gold_focus_gain_icon','armor_left','armor_body','armor_right','health_sweep_body','health_sweep_right','stamina_sweep_body','stamina_sweep_right','focus_sweep_body','focus_sweep_right','oxygen_fill','oxygen_icon','oxygen_loss_icon','oxygen_gain_icon','focus_flash_right','focus_normal_right','gold_focus_normal_right','focus_bonus_flash_right','health_normal_right','gold_health_normal_right','stamina_normal_right','gold_stamina_normal_right','oxygen_join','oxygen_right','critical_right','loss_atlas','health_bonus_atlas','stamina_bonus_atlas','focus_bonus_atlas','gold_health_bonus_atlas','gold_stamina_bonus_atlas','gold_focus_bonus_atlas','health_sweep_right_atlas','stamina_sweep_right_atlas','focus_sweep_right_atlas','focus_normal_right_atlas','gold_focus_normal_right_atlas','focus_bonus_flash_right_atlas','health_normal_right_atlas','gold_health_normal_right_atlas','stamina_normal_right_atlas','gold_stamina_normal_right_atlas','oxygen_right_atlas','critical_right_atlas')
+$tileStream=[IO.File]::Open((Join-Path $art 'render-tiles.bin'),[IO.FileMode]::Create)
+$tileWriter=[IO.BinaryWriter]::new($tileStream)
+try {
+ $tileWriter.Write([Text.Encoding]::ASCII.GetBytes('BVART003'))
+ $tileWriter.Write([uint32]$renderNames.Count)
+ foreach($name in $renderNames){
+  $image=[Drawing.Bitmap]::new((Join-Path $art ($name+'.png')))
+  try{
+   $tileWriter.Write([uint32]$image.Width);$tileWriter.Write([uint32]$image.Height)
+   $bounds=[Drawing.Rectangle]::new(0,0,$image.Width,$image.Height)
+   $bits=$image.LockBits($bounds,[Drawing.Imaging.ImageLockMode]::ReadOnly,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+   try{
+    $row=[byte[]]::new($image.Width*4)
+    for($y=0;$y -lt $image.Height;$y++){
+     [Runtime.InteropServices.Marshal]::Copy([IntPtr]::Add($bits.Scan0,$y*$bits.Stride),$row,0,$row.Length)
+     $tileWriter.Write($row)
+    }
+   }finally{$image.UnlockBits($bits)}
+  } finally {$image.Dispose()}
+ }
+}finally{$tileWriter.Dispose();$tileStream.Dispose()}
 # No external HUD runtime files, including accidental copies from the seed.
 foreach($n in @('radar_reader.exe','radar_renderer.exe')){
     $old=Join-Path $art $n
@@ -243,7 +266,7 @@ foreach ($f in Get-ChildItem -LiteralPath $payload -Recurse -File) {
 $release | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifest[0].FullName -Encoding UTF8
 
 $notes = @'
-Better Vitals 2.2.2 for Windows
+Better Vitals 2.2.3 for Windows
 Extract the entire archive, close GTA VI and its launcher, and run Better Vitals Setup.exe.
 Select the folder containing ViceHook.dll. Previous files, settings and calibration are preserved.
 Keep the minimap enabled and disable native Player Vitals under Settings > Interface > Player / Vehicle Status.
@@ -253,7 +276,7 @@ HUD visibility follows gameplay and the minimap automatically. Focus calibration
 See the official GitHub release for full release notes.
 '@
 Get-ChildItem -LiteralPath $package -File | Where-Object { $_.Name -match '^(READ.?ME|LISEZ.?MOI)' } | Remove-Item -Force
-Set-Content -LiteralPath (Join-Path $package 'READ-ME-2.2.2.txt') -Value $notes -Encoding UTF8
+Set-Content -LiteralPath (Join-Path $package 'READ-ME-2.2.3.txt') -Value $notes -Encoding UTF8
 
 $env:LOCALAPPDATA = $fixture
 . (Join-Path $package 'Manage-Better-Vitals.ps1')
@@ -299,7 +322,7 @@ Write-Host 'Sharing violation retry with full installation fingerprint passed.'
 
 $after = Inspect $target
 $settings = Get-Content -LiteralPath (Join-Path $assets 'settings.ini') -Raw
-if (!$after.Owned -or $after.Version -ne '2.2.2' -or (Get-Heartbeat $after) -or $settings -notmatch 'verify_setting=kept') {
+if (!$after.Owned -or $after.Version -ne '2.2.3' -or (Get-Heartbeat $after) -or $settings -notmatch 'verify_setting=kept') {
     throw 'The upgrade did not retain the installation or settings.'
 }
 if ((Get-FileHash -LiteralPath (Join-Path $assets 'calibration.txt')).Hash -ne $oldCalibration) {
@@ -337,9 +360,9 @@ foreach ($f in @('tools/AutoUpdate.ps1','tools/Manager-220.ps1')) {
     [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $f),[ref]$tokens,[ref]$errors)|Out-Null
     if($errors.Count){throw ($errors|Out-String)}
 }
-Write-Host '2.1.6 -> 2.2.2 upgrade verified: binary, backup, calibration, settings, updater scripts.'
+Write-Host '2.1.6 -> 2.2.3 upgrade verified: binary, backup, calibration, settings, updater scripts.'
 if($settings -notmatch 'auto_update=1' -or $settings -match 'radar_visual=' -or $settings -match 'hud_toggle_key'){throw 'Mandatory feature migration failed'}
-if(!(Test-InstallVersion '2.1.6' '2.2.2') -or (Test-InstallVersion '2.3.0' '2.2.2')){throw 'Migration version guard failed'}
+if(!(Test-InstallVersion '2.1.6' '2.2.3') -or (Test-InstallVersion '2.3.0' '2.2.3')){throw 'Migration version guard failed'}
 # Manual package: exactly two visible entries. The old updater continues to
 # receive its canonical root manifest and payload in its separate technical ZIP.
 $manual=Join-Path $root 'manual-layout'
@@ -357,14 +380,14 @@ if($manualRelease.asi_sha256 -ne $verified.asi_sha256){throw 'Manual and updater
 $upgradeOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $target)
 if($LASTEXITCODE -ne 0 -or $upgradeOutput -notcontains 'BVINSTALL UPDATE 2.1.6'){throw 'Graphical installer backend migration or update status failed'}
 Write-Host ($upgradeOutput -join [Environment]::NewLine)
-if((Inspect $target).Version -ne '2.2.2' -or (Get-Heartbeat (Inspect $target))){throw 'GUI migration did not preserve settings'}
+if((Inspect $target).Version -ne '2.2.3' -or (Get-Heartbeat (Inspect $target))){throw 'GUI migration did not preserve settings'}
 if((Get-FileHash -LiteralPath (Join-Path $assets 'calibration-v2212.txt')).Hash -ne $oldV2212){throw 'GUI migration lost calibration'}
-if((Get-Content -LiteralPath (Join-Path $assets 'update-notice.txt') -Raw).Trim() -ne '2.1.6 2.2.2'){throw 'GUI migration notification missing'}
+if((Get-Content -LiteralPath (Join-Path $assets 'update-notice.txt') -Raw).Trim() -ne '2.1.6 2.2.3'){throw 'GUI migration notification missing'}
 $fresh=Join-Path $fixture 'fresh mods'
 New-Item -ItemType Directory -Path $fresh | Out-Null
 New-Item -ItemType File -Path (Join-Path $fresh 'ViceHook.dll') | Out-Null
 $freshOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $fresh)
-if($LASTEXITCODE -ne 0 -or (Inspect $fresh).Version -ne '2.2.2' -or $freshOutput -notcontains 'BVINSTALL FRESH'){throw 'Fresh GUI install or status failed'}
+if($LASTEXITCODE -ne 0 -or (Inspect $fresh).Version -ne '2.2.3' -or $freshOutput -notcontains 'BVINSTALL FRESH'){throw 'Fresh GUI install or status failed'}
 Write-Host ($freshOutput -join [Environment]::NewLine)
 $repairOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $fresh)
 if($LASTEXITCODE -ne 0 -or $repairOutput -notcontains 'BVINSTALL REPAIR'){throw 'Same-version repair status failed'}
@@ -398,8 +421,8 @@ $update=Join-Path $root 'update-layout'
 New-Item -ItemType Directory -Path $update|Out-Null
 Copy-Item -LiteralPath $manifest[0].FullName -Destination (Join-Path $update 'release.json')
 Copy-Item -LiteralPath $payload -Destination (Join-Path $update 'payload') -Recurse
-$updateZip='GTA-VI-Better-Vitals-2.2.2-Windows.zip'
-$manualZip='GTA-VI-Better-Vitals-2.2.2-Setup.zip'
+$updateZip='GTA-VI-Better-Vitals-2.2.3-Windows.zip'
+$manualZip='GTA-VI-Better-Vitals-2.2.3-Setup.zip'
 Compress-Archive -Path (Join-Path $update '*') -DestinationPath "delivery/$updateZip"
 Compress-Archive -Path (Join-Path $manual '*') -DestinationPath "delivery/$manualZip"
 foreach($zip in @($updateZip,$manualZip)){
