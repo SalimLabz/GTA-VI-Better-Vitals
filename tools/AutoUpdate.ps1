@@ -11,6 +11,9 @@ try{
     if(!$locked){Log "Skipped: another Better Vitals update is active";return}
     $game=Get-Process -Id $GamePid -ErrorAction Stop
     $gameName=$game.ProcessName
+    $gamePath='unknown path'
+    try{if($game.Path){$gamePath=$game.Path}}catch{}
+    Log "Update session: PID $GamePid ($gameName, $gamePath)"
     $manager=Join-Path $PSScriptRoot 'UpdateManager.ps1'
     . $manager -Action Update
     $info=Inspect $Mods
@@ -27,10 +30,12 @@ try{
     if([version]$verified.version -le $installed){throw 'Not a newer stable release'}
     Log "Verified $($verified.version); waiting for game exit"
     $phase='waiting for game exit'
-    $game.WaitForExit()
+    try{$game.WaitForExit()}finally{$game.Dispose()}
+    $phase='waiting for game shutdown'
+    # Give a terminating runner time to leave the process table. Never modify
+    # files while a matching live process exists; recheck before replacement.
+    Wait-GameShutdown $gameName -Report {param($message) Log $message}
     $phase='waiting for files and installing'
-    # Abort if a game runner has restarted or another instance is still alive.
-    if(@(Get-Process -Name $gameName -ErrorAction SilentlyContinue).Count){throw 'Another game instance is running'}
     $info=Inspect $Mods
     if(!$info.Owned -or $info.Conflict -or $info.Legacy.Count -or [version]$info.Version -ne $installed){throw 'Installation changed during download'}
     # Wait for the independent renderer and other temporary file handles.

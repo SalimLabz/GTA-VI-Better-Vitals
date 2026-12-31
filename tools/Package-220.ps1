@@ -35,7 +35,7 @@ Set-Content -LiteralPath (Join-Path $target 'unrelated.txt') -Value 'unchanged'
 $binary = Join-Path $payload 'BetterVitals.asi'
 Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/better_vitals.dll' -Destination $binary -Force
 $release = Get-Content -LiteralPath $manifest[0].FullName -Raw | ConvertFrom-Json
-$release.version = '3.0.0'
+$release.version = '3.0.1'
 $release.asi_sha256 = (Get-FileHash -LiteralPath $binary).Hash.ToLowerInvariant()
 $release.files.'BetterVitals.asi' = $release.asi_sha256
 # Keep the original geometry and alpha channel. Reduce saturation by 20%.
@@ -252,9 +252,20 @@ $noticeCard=Join-Path $art 'notice-card.png'
 $noticeArrow=Join-Path $art 'notice-arrow.png'
 [IO.File]::WriteAllBytes($noticeCard,[Convert]::FromBase64String((Get-Content 'tools/NoticeCard.b64' -Raw)))
 [IO.File]::WriteAllBytes($noticeArrow,[Convert]::FromBase64String((Get-Content 'tools/NoticeArrow.b64' -Raw)))
-$noticeImage=[Drawing.Bitmap]::new($noticeCard)
+$approvedNotice=[Drawing.Bitmap]::new($noticeCard)
+$noticeImage=[Drawing.Bitmap]::new(864,216,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
 try{
- if($noticeImage.Width -ne 1296 -or $noticeImage.Height -ne 324){throw 'Invalid notice card dimensions'}
+ if($approvedNotice.Width -ne 1296 -or $approvedNotice.Height -ne 324){throw 'Invalid notice card dimensions'}
+ # Retain exact approved PNG for installer / legacy rendering, and use a
+ # two-times resolution canvas for the VISE renderer (under 1024 px wide).
+ $noticeGraphics=[Drawing.Graphics]::FromImage($noticeImage)
+ try{
+  $noticeGraphics.CompositingMode=[Drawing.Drawing2D.CompositingMode]::SourceCopy
+  $noticeGraphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $noticeGraphics.PixelOffsetMode=[Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+  $noticeGraphics.Clear([Drawing.Color]::Transparent)
+  $noticeGraphics.DrawImage($approvedNotice,0,0,864,216)
+ }finally{$noticeGraphics.Dispose()}
  $noticeBounds=[Drawing.Rectangle]::new(0,0,$noticeImage.Width,$noticeImage.Height)
  $noticeBits=$noticeImage.LockBits($noticeBounds,[Drawing.Imaging.ImageLockMode]::ReadOnly,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
  try{
@@ -268,7 +279,7 @@ try{
    }
   }finally{$noticeStream.Dispose()}
  }finally{$noticeImage.UnlockBits($noticeBits)}
-}finally{$noticeImage.Dispose()}
+}finally{$noticeImage.Dispose();$approvedNotice.Dispose()}
 # No external HUD runtime files, including accidental copies from the seed.
 foreach($n in @('radar_reader.exe','radar_renderer.exe')){
     $old=Join-Path $art $n
@@ -288,7 +299,7 @@ foreach ($f in Get-ChildItem -LiteralPath $payload -Recurse -File) {
 $release | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifest[0].FullName -Encoding UTF8
 
 $notes = @'
-Better Vitals 3.0.0 for Windows
+Better Vitals 3.0.1 for Windows
 Extract the entire archive, close GTA VI and its launcher, and run Better Vitals Setup.exe.
 Select the folder containing ViceHook.dll. Previous files, settings and calibration are preserved.
 Keep the minimap enabled and disable native Player Vitals under Settings > Interface > Player / Vehicle Status.
@@ -299,7 +310,7 @@ HUD visibility follows gameplay and the minimap automatically. Focus calibration
 See the official GitHub release for full release notes.
 '@
 Get-ChildItem -LiteralPath $package -File | Where-Object { $_.Name -match '^(READ.?ME|LISEZ.?MOI)' } | Remove-Item -Force
-Set-Content -LiteralPath (Join-Path $package 'READ-ME-3.0.0.txt') -Value $notes -Encoding UTF8
+Set-Content -LiteralPath (Join-Path $package 'READ-ME-3.0.1.txt') -Value $notes -Encoding UTF8
 
 $env:LOCALAPPDATA = $fixture
 . (Join-Path $package 'Manage-Better-Vitals.ps1')
@@ -345,7 +356,7 @@ Write-Host 'Sharing violation retry with full installation fingerprint passed.'
 
 $after = Inspect $target
 $settings = Get-Content -LiteralPath (Join-Path $assets 'settings.ini') -Raw
-if (!$after.Owned -or $after.Version -ne '3.0.0' -or (Get-Heartbeat $after) -or $settings -notmatch 'verify_setting=kept') {
+if (!$after.Owned -or $after.Version -ne '3.0.1' -or (Get-Heartbeat $after) -or $settings -notmatch 'verify_setting=kept') {
     throw 'The upgrade did not retain the installation or settings.'
 }
 if ((Get-FileHash -LiteralPath (Join-Path $assets 'calibration.txt')).Hash -ne $oldCalibration) {
@@ -383,9 +394,9 @@ foreach ($f in @('tools/AutoUpdate.ps1','tools/Manager-220.ps1')) {
     [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $f),[ref]$tokens,[ref]$errors)|Out-Null
     if($errors.Count){throw ($errors|Out-String)}
 }
-Write-Host '2.1.6 -> 3.0.0 upgrade verified: binary, backup, calibration, settings, updater scripts.'
+Write-Host '2.1.6 -> 3.0.1 upgrade verified: binary, backup, calibration, settings, updater scripts.'
 if($settings -notmatch 'auto_update=1' -or $settings -match 'radar_visual=' -or $settings -match 'hud_toggle_key'){throw 'Mandatory feature migration failed'}
-if(!(Test-InstallVersion '2.1.6' '3.0.0') -or (Test-InstallVersion '3.1.0' '3.0.0')){throw 'Migration version guard failed'}
+if(!(Test-InstallVersion '2.1.6' '3.0.1') -or (Test-InstallVersion '3.1.0' '3.0.1')){throw 'Migration version guard failed'}
 # Manual package: exactly two visible entries. The old updater continues to
 # receive its canonical root manifest and payload in its separate technical ZIP.
 $manual=Join-Path $root 'manual-layout'
@@ -403,14 +414,14 @@ if($manualRelease.asi_sha256 -ne $verified.asi_sha256){throw 'Manual and updater
 $upgradeOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $target)
 if($LASTEXITCODE -ne 0 -or $upgradeOutput -notcontains 'BVINSTALL UPDATE 2.1.6'){throw 'Graphical installer backend migration or update status failed'}
 Write-Host ($upgradeOutput -join [Environment]::NewLine)
-if((Inspect $target).Version -ne '3.0.0' -or (Get-Heartbeat (Inspect $target))){throw 'GUI migration did not preserve settings'}
+if((Inspect $target).Version -ne '3.0.1' -or (Get-Heartbeat (Inspect $target))){throw 'GUI migration did not preserve settings'}
 if((Get-FileHash -LiteralPath (Join-Path $assets 'calibration-v2212.txt')).Hash -ne $oldV2212){throw 'GUI migration lost calibration'}
-if((Get-Content -LiteralPath (Join-Path $assets 'update-notice.txt') -Raw).Trim() -ne '2.1.6 3.0.0'){throw 'GUI migration notification missing'}
+if((Get-Content -LiteralPath (Join-Path $assets 'update-notice.txt') -Raw).Trim() -ne '2.1.6 3.0.1'){throw 'GUI migration notification missing'}
 $fresh=Join-Path $fixture 'fresh mods'
 New-Item -ItemType Directory -Path $fresh | Out-Null
 New-Item -ItemType File -Path (Join-Path $fresh 'ViceHook.dll') | Out-Null
 $freshOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $fresh)
-if($LASTEXITCODE -ne 0 -or (Inspect $fresh).Version -ne '3.0.0' -or $freshOutput -notcontains 'BVINSTALL FRESH'){throw 'Fresh GUI install or status failed'}
+if($LASTEXITCODE -ne 0 -or (Inspect $fresh).Version -ne '3.0.1' -or $freshOutput -notcontains 'BVINSTALL FRESH'){throw 'Fresh GUI install or status failed'}
 Write-Host ($freshOutput -join [Environment]::NewLine)
 $repairOutput=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $root 'tools/SetupBackend.ps1') -Root $resources -Target $fresh)
 if($LASTEXITCODE -ne 0 -or $repairOutput -notcontains 'BVINSTALL REPAIR'){throw 'Same-version repair status failed'}
@@ -444,8 +455,8 @@ $update=Join-Path $root 'update-layout'
 New-Item -ItemType Directory -Path $update|Out-Null
 Copy-Item -LiteralPath $manifest[0].FullName -Destination (Join-Path $update 'release.json')
 Copy-Item -LiteralPath $payload -Destination (Join-Path $update 'payload') -Recurse
-$updateZip='GTA-VI-Better-Vitals-3.0.0-Windows.zip'
-$manualZip='GTA-VI-Better-Vitals-3.0.0-Setup.zip'
+$updateZip='GTA-VI-Better-Vitals-3.0.1-Windows.zip'
+$manualZip='GTA-VI-Better-Vitals-3.0.1-Setup.zip'
 Compress-Archive -Path (Join-Path $update '*') -DestinationPath "delivery/$updateZip"
 Compress-Archive -Path (Join-Path $manual '*') -DestinationPath "delivery/$manualZip"
 foreach($zip in @($updateZip,$manualZip)){

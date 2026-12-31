@@ -1,19 +1,9 @@
-# Better Vitals 3.0.0
+# Better Vitals 3.0.1 — Stable
 
-## Native HUD and visibility
-- In-process Rust HUD renderer using VISE's native HUD callback and native gameplay/radar state.
-- HUD hides with the minimap, during loading, covered screens and menus; an independent freshness gate prevents stale gameplay frames from appearing over pause.
-- No screen capture, external HUD helper or mod hotkeys. The existing installer and automatic updater are retained.
+- Fixed bonus-gauge refill moving backward after the notch, preserving the animation phase during brief radar hiding and frame stalls.
+- Restored the approved branded update notification, including the version numbers, graphical arrow and green check.
+- Fixed Tequila automatic updates by waiting for live game processes to exit while retaining file-lock, checksum and rollback protections.
 
-## Vitals and bonus animations
-- Redesigned bonus depletion and refill for health, stamina and focus.
-- The bonus notch disappears when its filled reserve is depleted. Normal refill reaches the end of the bar before the bonus rebuilds from right to left, moving the notch.
-- Smooth transitions, continuous rounded fills and antialiased HUD icons, including warning and bonus variants.
-- Existing native bonus detection, character-specific vitals, oxygen recovery and armor behavior retained.
+Validation: 92 Windows Rust tests passed, package and shutdown checks passed, and the project owner validated the fixes in live gameplay on Tequila.
 
-## Update notification and installer
-- New rounded purple Better Vitals update card with the official BV logo, bold title, green success check, and smooth slide/fade animation.
-- Graphically drawn arrow between old and new version numbers fixes the missing-glyph question mark.
-- Plug-and-play installation, update and uninstall with previous settings preserved.
-
-Compatibility: full native HUD rendering and independent pause handling require the supported VISE HUD callback. Legacy ViceHook fallback remains available; its independent pause behavior is not guaranteed. Gameplay test recommended before declaring stable.
+Compatibility: the full native HUD renderer requires a compatible VISE HUD callback; the legacy ViceHook fallback remains available, but independent pause behavior is not guaranteed.

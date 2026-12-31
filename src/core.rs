@@ -207,12 +207,14 @@ impl BonusVisual {
   }
   BonusLayout{fill:v,notch:(v>s).then_some(s)}
  }
- pub fn step(&mut self,raw:f32,split:f32,known:bool,dt:u64)->BonusLayout {
+ pub fn step(&mut self,raw:f32,split:f32,known:bool,_dt:u64)->BonusLayout {
   if !known||!raw.is_finite()||!split.is_finite()||split<=0.{
    *self=Self::default();return BonusLayout::default()
   }
   let raw=raw.clamp(0.,1.);let split=split.clamp(0.00001,1.);
-  if !self.ready||dt>200||(split-self.split).abs()>0.0001 {
+  // Preserve direction and reversal anchors across render gaps. A frame gap
+  // is not a new character, new reserve, or actual depletion.
+  if !self.ready||(split-self.split).abs()>0.0001 {
    let current=BonusLayout{fill:raw,notch:(raw>split&&split<0.99999).then_some(split)};
    *self=Self{ready:true,split,last:raw,current,..Self::default()};return current
   }
@@ -231,6 +233,7 @@ impl BonusVisual {
   }
   self.current
  }
+ pub fn layout(&self)->BonusLayout{self.current}
  /// Damage after-image follows the displayed fill scale, without changing its raw timer.
  pub fn ghost(&self,raw:f32)->f32{
   if !self.ready||!raw.is_finite(){return self.current.fill}
@@ -255,6 +258,32 @@ mod bonus_motion_tests {
   let q=m.step(s,s,true,16);assert_eq!(q.fill,1.);assert_eq!(q.notch,None);
   let q=m.step(0.85,s,true,16);assert_eq!(q.fill,1.);assert!((q.notch.unwrap()-0.9).abs()<0.00001);
   let q=m.step(1.,s,true,16);assert_eq!(q.notch,Some(s));
+ }
+ #[test]fn refill_survives_hitches_and_visibility_gaps(){
+  for s in [0.5, 0.6666667, 0.75, 0.85] {
+   let mut m=BonusVisual::default();
+   m.step(1.,s,true,0);m.step(s*0.5,s,true,16);
+   let mut last=m.step(s*0.51,s,true,16);
+   for j in 52..=100 {
+    // Includes a frame stall, then another discontinuous frame interval.
+    let dt=if j==85 {250}else if j==99{1500}else{16};
+    let next=m.step(s*j as f32/100.,s,true,dt);
+    assert!(next.fill+0.00001>=last.fill);assert_eq!(next.notch,None);last=next;
+   }
+   assert!((last.fill-1.).abs()<0.00001);
+   let mut prior_notch=1.;
+   for j in 1..=100{
+    let raw=s+(1.-s)*j as f32/100.;
+    let next=m.step(raw,s,true,if j%7==0{400}else{16});
+    assert_eq!(next.fill,1.);
+    let n=next.notch.unwrap();assert!(n<=prior_notch+0.00001);
+    assert!(n>=s-0.00001);prior_notch=n;
+    // Reading layout when the radar temporarily hides has no effect.
+    assert_eq!(m.layout().fill,1.);
+   }
+   assert!((prior_notch-s).abs()<0.00001);
+   let next=m.step(0.98,s,true,500);assert!(next.fill<1.);
+  }
  }
  #[test]fn reverse_mid_bonus_and_no_bonus(){
   let mut m=BonusVisual::default();let s=0.75;
