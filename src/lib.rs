@@ -15,3 +15,5 @@ mod native_hud;
 
 #[cfg(any(windows,test))] mod render_canvas;
 #[cfg(windows)] mod vise_render;
+
+mod notice_ui;

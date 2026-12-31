@@ -87,7 +87,7 @@ impl Art{
   }
   let r=w.min(4.);self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);
  }
- fn frame(&self,a:&Api,g:&[Gauge;3],d:&Damage,display:[f32;2],armor:&Armor,oxygen:&OxygenMeter,oxygen_display:f32,now:u64,hud_alpha:f32,beat:Option<u64>,theme:ThemeVisual){
+ fn frame(&self,a:&Api,g:&[Gauge;3],ghost:f32,display:[BonusLayout;3],armor:&Armor,oxygen:&OxygenMeter,oxygen_display:f32,now:u64,hud_alpha:f32,beat:Option<u64>,theme:ThemeVisual){
   self.4.borrow_mut().clear();
   let (shift,armor_y,armor_h)=armor_layout(armor.opacity);
   let fill_y=1056.-shift;
@@ -109,8 +109,8 @@ impl Art{
    }
    let normal=10+7*i;let gold=33+6*i;
    let j=if theme.gold&&theme.sweep>=1.{gold}else{normal};
-   let v=if i==0{d.visual}else{display[i-1]};let split=g[i].split;let trail=i==0&&g[i].known&&(d.ghost-v)*w>0.35;
-   if trail{if v>0.{self.cap(a,7,3,x+w*v,fill_y,w*(d.ghost-v),17.,alpha);}else{self.draw(a,6,x,fill_y,w*d.ghost,17.,alpha);}}
+   let v=display[i].fill;let split=display[i].notch.unwrap_or(1.);let trail=i==0&&g[i].known&&(ghost-v)*w>0.35;
+   if trail{if v>0.{self.cap(a,7,3,x+w*v,fill_y,w*(ghost-v),17.,alpha);}else{self.draw(a,6,x,fill_y,w*ghost,17.,alpha);}}
    if g[i].known&&v>0.{
     if theme.gold&&theme.sweep>0.&&theme.sweep<1. {
      // Replace (rather than overlay) the already-filled area from left to right.
@@ -355,46 +355,51 @@ impl AdrenalineProbe {
     }
 }
 
-// Draw the English notice directly from the verified receipt. This works even
-// when the preceding version of AutoUpdate.ps1 produced a French PNG.
-type NoticeRect=extern "C" fn(f32,f32,f32,f32,u32);
+// Notification artwork is loaded from the hash-checked manifest payload.
+// VISE draws the actual arrow as lines; ViceHook uses the same graphic as a sprite.
 type NoticeText=extern "C" fn(*const c_char,f32,f32,f32,u32,i32,i32);
 type NoticeFont=extern "C" fn(*const c_char,i32,i32)->i32;
-struct UpdateNotice {texture:Option<i32>,draw_api:Option<(NoticeRect,NoticeText,i32)>,version:CString,start:Option<u64>,receipt:PathBuf}
+struct UpdateNotice {
+ card:Option<i32>,arrow:Option<i32>,fallback:Option<i32>,draw_api:Option<(NoticeText,i32)>,
+ versions:crate::notice_ui::Versions,start:Option<u64>,receipt:PathBuf
+}
 impl UpdateNotice {
  fn load(a:&Api,dir:&std::path::Path)->Option<Self>{
   let receipt=dir.join("update-notice.txt");
   let text=std::fs::read_to_string(&receipt).ok()?;
-  let mut v=text.split_whitespace();let old=v.next()?;let new=v.next()?;
-  let parts=old.split('.').collect::<Vec<_>>();
-  if old==new||new!=env!("CARGO_PKG_VERSION")||v.next().is_some()||!(2..=4).contains(&parts.len())||old.len()>20||parts.iter().any(|p|p.is_empty()||!p.bytes().all(|b|b.is_ascii_digit())){return None}
-  let version=CString::new(format!("v{old}  →  v{new}")).ok()?;
-  let draw_api=unsafe{sym::<NoticeRect>(b"drawRect\0").zip(sym::<NoticeText>(b"drawTextFont\0"))}.map(|(r,t)|{
+  let versions=crate::notice_ui::parse(&text,env!("CARGO_PKG_VERSION"))?;
+  let draw_api=unsafe{sym::<NoticeText>(b"drawTextFont\0")}.map(|t|{
    let font=unsafe{sym::<NoticeFont>(b"createFont\0")}.map(|f|f(b"Segoe UI\0".as_ptr().cast(),700,0)).filter(|n|*n>=0).unwrap_or(2);
-   (r,t,font)
+   (t,font)
   });
-  let texture=if draw_api.is_none(){
-   if !dir.join("update-notice.png").is_file(){return None}
-   let path=CString::new("BetterVitals/update-notice.png").ok()?;
+  let texture=|name:&str|->Option<i32>{
+   if !dir.join(name).is_file(){return None}
+   let path=CString::new(format!("BetterVitals/{name}")).ok()?;
    let t=(a.texture)(path.as_ptr());if t<0{return None}
    (a.preload)(&t,1);Some(t)
-  }else{None};
-  Some(Self{texture,draw_api,version,start:None,receipt})
+  };
+  let card=texture("notice-card.png");let arrow=texture("notice-arrow.png");
+  let fallback=if draw_api.is_none(){texture("update-notice.png")}else{None};
+  Some(Self{card,arrow,fallback,draw_api,versions,start:None,receipt})
  }
  fn draw(&mut self,a:&Api,now:u64,visible:bool)->bool{
-  if !visible{crate::vise_render::notice(&[],0.);if self.start.is_some_and(|t|now.saturating_sub(t)>=6500){let _=std::fs::remove_file(&self.receipt);return true}return false}
-  let start=*self.start.get_or_insert(now);
-  let dt=now.saturating_sub(start);
-  if dt>=6500{crate::vise_render::notice(&[],0.);let _=std::fs::remove_file(&self.receipt);return true}
-  let alpha=(dt as f32/250.).min(1.).min((6500-dt)as f32/350.);
-  if crate::vise_render::active(){crate::vise_render::notice(self.version.as_bytes(),alpha);return false}
-  if let Some((rect,text,font))=self.draw_api{
-   let color=|rgb:u32,a:f32|(rgb<<8)|((a*alpha*255.).round() as u32);
-   rect(0.745,0.060,0.235,0.078,color(0x13171D,0.88));
-   rect(0.745,0.060,0.003,0.078,color(0x5BC99C,1.));
-   text(b"Better Vitals updated successfully\0".as_ptr().cast(),0.758,0.070,0.018,color(0xEBEFF3,1.),0,font);
-   text(self.version.as_ptr(),0.758,0.104,0.021,color(0x5BC99C,1.),0,font);
-  }else if let Some(t)=self.texture{(a.draw)(t,1480./1920.,65./1080.,370./1920.,82./1080.,alpha);}
+  use crate::notice_ui as nu;
+  if !visible{crate::vise_render::notice(None);if self.start.is_some_and(|t|now.saturating_sub(t)>=nu::DISPLAY_MS){let _=std::fs::remove_file(&self.receipt);return true}return false}
+  let start=*self.start.get_or_insert(now);let dt=now.saturating_sub(start);
+  if dt>=nu::DISPLAY_MS{crate::vise_render::notice(None);let _=std::fs::remove_file(&self.receipt);return true}
+  if crate::vise_render::active(){crate::vise_render::notice(Some((&self.versions,dt)));return false}
+  let alpha=nu::opacity(dt);let x=1450.+nu::slide(alpha);let y=64.;
+  if let (Some(t),Some(arrow),Some((text,font)))=(self.card,self.arrow,self.draw_api){
+   (a.draw)(t,x/1920.,y/1080.,nu::W/1920.,nu::H/1080.,alpha);
+   let color=(0xD9B8F5<<8)|((alpha*255.).round() as u32);
+   let size=nu::font_size(&self.versions);
+   let tx=x+nu::TEXT_X;let ty=y+nu::TEXT_Y;
+   let ax=tx+(self.versions.old.as_bytes().len()as f32*size*0.66)+10.;
+   text(self.versions.old.as_ptr(),tx/1920.,ty/1080.,size/1080.,color,0,font);
+   (a.draw)(arrow,ax/1920.,(ty+2.)/1080.,20./1920.,11./1080.,alpha);
+   text(self.versions.new.as_ptr(),(ax+29.)/1920.,ty/1080.,size/1080.,color,0,font);
+  }else if let Some(t)=self.fallback{(a.draw)(t,x/1920.,y/1080.,nu::W/1920.,nu::H/1080.,alpha);}
+  else if let Some(t)=self.card{(a.draw)(t,x/1920.,y/1080.,nu::W/1920.,nu::H/1080.,alpha);}
   false
  }
 }
@@ -411,8 +416,8 @@ extern "C" fn run(){
  let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut native=NativeHud::new(&ui);let mut bonus_bases:[NativeBonus;3]=std::array::from_fn(|_|NativeBonus::default());
  let optional=[FADED,CINEMA,TIMER].map(|id|(a.exists)(id)!=0);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.4 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
- let start=Instant::now();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();
+ a.message(if ui.supported(){"GTA VI Better Vitals 3.0.0 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
+ let start=Instant::now();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();let mut bonus_visual:[BonusVisual;3]=std::array::from_fn(|_|BonusVisual::default());
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
  let mut armor_probe=ArmorProbe::default();let mut oxygen=OxygenMeter::default();let mut next_oxygen=0;let mut oxygen_supported=[UNDERWATER,BREATH_REMAINING,BREATH_CONSUMED].into_iter().all(|id|(a.exists)(id)!=0);let mut oxygen_diag=0;let mut oxygen_diag_next=0;let mut oxygen_was=false;
@@ -436,7 +441,7 @@ extern "C" fn run(){
   if now>=next_context {
    next_context=now+125;
    let new=a.raw(PLAYER,&[]).unwrap_or([0;2]);let good=new!=[0;2]&&a.boolean(EXISTS,&new)==Some(true)&&a.boolean(DEAD,&new)==Some(false);
-   if new!=p||!good{if !startup.ready(){loading=None;next_loading=0;}p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=OxygenMeter::default();next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();max=[None;2];bonus_bases=std::array::from_fn(|_|NativeBonus::default());next_max=0;next_sample=0;}
+   if new!=p||!good{if !startup.ready(){loading=None;next_loading=0;}p=new;stable_at=now;valid=false;model=0;gauges=[Gauge::default();3];damage=Damage::default();bonus_visual=std::array::from_fn(|_|BonusVisual::default());focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();armor=Armor::default();armor_probe=ArmorProbe::default();oxygen=OxygenMeter::default();next_oxygen=0;oxygen_was=false;adrenaline=AdrenalineProbe::default();cx=Context::default();cal.reset_focus();ranked=RankedFocus::default();next_rank=0;native_ranks=[None;2];next_native_rank=0;rank_diag=None;audio.reset();max=[None;2];bonus_bases=std::array::from_fn(|_|NativeBonus::default());next_max=0;next_sample=0;}
    if good&&now.saturating_sub(stable_at)>=1000{if model==0{model=a.u(MODEL,&p).unwrap_or(0) as u32 as u64;next_max=0;}valid=model!=0;}
    cx.sample(&a,now,&optional);
   }
@@ -533,14 +538,16 @@ extern "C" fn run(){
   let drawn=alpha>0.&&gauges[0].known;
   let animate=started&&valid&&visible&&!hard&&!soft;
   if drawn{armor.step(dt);audio.step(gauges[0].ratio,now);}else{audio.reset();}
-  if animate{damage.step(&gauges[0],dt,now);}else{damage=Damage::default();damage.step(&gauges[0],0,now);focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();}
-  let display=[stamina_visual.step(&gauges[1],dt),focus_visual.step(&gauges[2],dt)];
+  if animate{damage.step(&gauges[0],dt,now);}else{bonus_visual=std::array::from_fn(|_|BonusVisual::default());damage=Damage::default();damage.step(&gauges[0],0,now);focus_visual=MeterVisual::default();stamina_visual=MeterVisual::default();oxygen_visual=MeterVisual::default();}
+  let raw_display=[damage.visual,stamina_visual.step(&gauges[1],dt),focus_visual.step(&gauges[2],dt)];
+  let display:[BonusLayout;3]=std::array::from_fn(|i|bonus_visual[i].step(raw_display[i],gauges[i].split,gauges[i].known,dt));
+  let ghost=bonus_visual[0].ghost(damage.ghost);
   // The existing oxygen state still owns the slot and the 150ms full hold.
   // A separate visual deadline ensures a full blue frame before handoff.
   let oxygen_display=oxygen_visual.step_value(oxygen.ratio(),1.,dt,27.,Some(120));
   if drawn&&valid{
    was_drawn=true;clear_until=0;
-   art.frame(&a,&gauges,&damage,display,&armor,&oxygen,oxygen_display,now,alpha,audio.beat,adrenaline.state.visual(now));
+   art.frame(&a,&gauges,ghost,display,&armor,&oxygen,oxygen_display,now,alpha,audio.beat,adrenaline.state.visual(now));
   }else{
    // A transparent, non-zero-opacity draw requests a repaint of the old HUD
    // area on the loader's next published frame; never touches other mods.

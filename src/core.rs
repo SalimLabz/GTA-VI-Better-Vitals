@@ -155,6 +155,117 @@ impl Damage {
         self.target=v;self.split=g.split;
     }
 }
+/// Display-only bonus geometry: the native value/capacity always remains unchanged.
+#[derive(Clone,Copy,Debug,Default)]
+pub struct BonusLayout { pub fill:f32, pub notch:Option<f32> }
+#[derive(Clone,Copy,Debug,Default)]
+pub struct BonusVisual {
+ ready:bool, split:f32, last:f32, current:BonusLayout, direction:i8,
+ anchor_raw:f32, anchor_fill:f32, anchor_notch:Option<f32>,
+}
+impl BonusVisual {
+ fn map(&self,v:f32)->BonusLayout {
+  let s=self.split;let r=self.anchor_raw;let f=self.anchor_fill;
+  let v=v.clamp(0.,1.);
+  if s>=0.99999 {return BonusLayout{fill:v,notch:None}}
+  // Drain towards the visible boundary, then continue without a notch.
+  if self.direction<0 {
+   if r>s {
+    let n=self.anchor_notch.unwrap_or(s).clamp(0.,1.);
+    if v>s {
+     let t=((v-s)/(r-s)).clamp(0.,1.);
+     let fill=n+(f-n)*t;
+     return BonusLayout{fill,notch:(fill>n+0.00001).then_some(n)}
+    }
+    return BonusLayout{fill:n*v/s,notch:None}
+   }
+   return BonusLayout{fill:if r>0.00001{(f*v/r).clamp(0.,1.)}else{0.},notch:None}
+  }
+  if self.direction>0 {
+   // Refill from the actual displayed reversal point to the right edge.
+   // Above the normal native capacity the bonus grows inwards from the right.
+   if r<s {
+    if v<=s {
+     let t=((v-r)/(s-r)).clamp(0.,1.);
+     return BonusLayout{fill:f+(1.-f)*t,notch:None}
+    }
+    return BonusLayout{fill:1.,notch:Some((1.-(v-s)).max(s))}
+   }
+   // Reversal while some reserve remains: continuously return to the full layout.
+   if r<0.99999 {
+    let t=((v-r)/(1.-r)).clamp(0.,1.);
+    if self.anchor_notch.is_none()&&f<0.99999 {
+     // When recharge starts exactly at an empty bonus boundary,
+     // complete the normal display first, without a sudden jump.
+     if t<=0.2{return BonusLayout{fill:f+(1.-f)*(t/0.2),notch:None}}
+     return BonusLayout{fill:1.,notch:Some(1.-(1.-s)*((t-0.2)/0.8))}
+    }
+    let n=self.anchor_notch.unwrap_or(1.);
+    return BonusLayout{fill:f+(1.-f)*t,notch:Some(n+(s-n)*t)}
+   }
+   return BonusLayout{fill:1.,notch:Some(s)}
+  }
+  BonusLayout{fill:v,notch:(v>s).then_some(s)}
+ }
+ pub fn step(&mut self,raw:f32,split:f32,known:bool,dt:u64)->BonusLayout {
+  if !known||!raw.is_finite()||!split.is_finite()||split<=0.{
+   *self=Self::default();return BonusLayout::default()
+  }
+  let raw=raw.clamp(0.,1.);let split=split.clamp(0.00001,1.);
+  if !self.ready||dt>200||(split-self.split).abs()>0.0001 {
+   let current=BonusLayout{fill:raw,notch:(raw>split&&split<0.99999).then_some(split)};
+   *self=Self{ready:true,split,last:raw,current,..Self::default()};return current
+  }
+  if split>=0.99999 {
+   self.current=BonusLayout{fill:raw,notch:None};self.last=raw;self.direction=0;return self.current
+  }
+  let d=if raw>self.last+0.000001{1}else if raw<self.last-0.000001{-1}else{0};
+  if d!=0&&d!=self.direction {
+   self.direction=d;self.anchor_raw=self.last;self.anchor_fill=self.current.fill;self.anchor_notch=self.current.notch;
+  }
+  if d!=0 {
+   self.current=self.map(raw);
+   self.current.fill=self.current.fill.clamp(0.,1.);
+   if self.current.notch.is_some_and(|n|n>=self.current.fill-0.00001){self.current.notch=None;}
+   self.last=raw;
+  }
+  self.current
+ }
+ /// Damage after-image follows the displayed fill scale, without changing its raw timer.
+ pub fn ghost(&self,raw:f32)->f32{
+  if !self.ready||!raw.is_finite(){return self.current.fill}
+  if self.split>=0.99999{return raw.clamp(self.current.fill,1.)}
+  if raw<=self.last{return self.current.fill}
+  let upper=self.map(raw).fill.max(self.current.fill);
+  // A drain mapping is anchored to the last reversal and saturates there.
+  upper.clamp(self.current.fill,1.)
+ }
+}
+#[cfg(test)]
+mod bonus_motion_tests {
+ use super::*;
+ #[test]fn approved_full_drain_and_refill(){
+  let mut m=BonusVisual::default();
+  let s=0.75;
+  let q=m.step(1.,s,true,0);assert_eq!(q.notch,Some(s));
+  let q=m.step(0.9,s,true,16);assert!((q.fill-0.9).abs()<0.00001);assert_eq!(q.notch,Some(s));
+  let q=m.step(s,s,true,16);assert_eq!(q.notch,None);assert_eq!(q.fill,s);
+  let q=m.step(0.36,s,true,16);assert!((q.fill-0.36).abs()<0.00001);
+  let q=m.step(0.37,s,true,16);assert!(q.fill>0.36&&q.fill<0.4);assert_eq!(q.notch,None);
+  let q=m.step(s,s,true,16);assert_eq!(q.fill,1.);assert_eq!(q.notch,None);
+  let q=m.step(0.85,s,true,16);assert_eq!(q.fill,1.);assert!((q.notch.unwrap()-0.9).abs()<0.00001);
+  let q=m.step(1.,s,true,16);assert_eq!(q.notch,Some(s));
+ }
+ #[test]fn reverse_mid_bonus_and_no_bonus(){
+  let mut m=BonusVisual::default();let s=0.75;
+  m.step(0.3,s,true,0);m.step(s,s,true,16);let q=m.step(0.85,s,true,16);
+  let n=q.notch.unwrap();let q=m.step(0.849,s,true,16);assert!(q.fill<1.&&q.fill>0.98);assert_eq!(q.notch,Some(n));
+  let q=m.step(s,s,true,16);assert_eq!(q.notch,None);assert!((q.fill-n).abs()<0.00001);
+  let q=m.step(0.4,1.,true,16);assert_eq!(q.fill,0.4);assert_eq!(q.notch,None);
+  let q=m.step(0.8,1.,true,16);assert_eq!(q.fill,0.8);assert_eq!(q.notch,None);
+  assert_eq!(m.step(0.8,1.,false,16).fill,0.);
+ }
+}
 #[cfg(test)] mod meter_visual_tests {
  use super::*;
  fn gauge(fill:f32,split:f32)->Gauge{Gauge{fill,split,known:true,..Gauge::default()}}

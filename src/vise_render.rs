@@ -2,8 +2,8 @@
 //! Gameplay statistics stay on the ViceHook script fiber. The host-owned HUD
 //! callback consumes immutable draw commands and checks pause independently.
 //! No native calls, injected graphics hooks or background process.
-use crate::{render_canvas::{self as rc,Cmd,Tile},ui::Ui};
-use std::{ffi::c_void,mem::size_of,sync::{Mutex,OnceLock,atomic::{AtomicBool,AtomicUsize,AtomicU32,Ordering as O}},time::Instant,path::Path};
+use crate::{render_canvas::{self as rc,Cmd,Tile},ui::Ui,notice_ui as nu};
+use std::{ffi::c_void,mem::size_of,sync::{Mutex,OnceLock,atomic::{AtomicBool,AtomicUsize,AtomicU32,Ordering as O}},time::{Instant,Duration},path::Path};
 type Status=i32;
 #[repr(C)]#[derive(Clone,Copy,Default)]struct Handle{id:u32,generation:u32}
 #[repr(C)]#[derive(Clone,Copy)]struct Str{data:*const u8,len:usize}
@@ -15,12 +15,14 @@ type Unregister=extern "C" fn(*mut c_void,Handle)->Status;
 #[repr(C)]pub struct Host{size:u32,major:u16,minor:u16,ctx:*mut c_void,log:Option<Log>,before_hud:[usize;16],register:Option<Register>,unregister:Option<Unregister>}
 #[repr(C)]pub struct Info{size:u32,major:u16,minor:u16,name:Str,version:Str,author:Str}
 type Rect=extern "C" fn(*mut c_void,f32,f32,f32,f32,f32,f32,f32,f32,f32);
+type Line=extern "C" fn(*mut c_void,f32,f32,f32,f32,f32,f32,f32,f32,f32);
+type MeasurePx=extern "C" fn(*mut c_void,Str,f32,i32,*mut f32,*mut f32);
 type TextPx=extern "C" fn(*mut c_void,f32,f32,Str,f32,i32,f32,f32,f32,f32,i32);
 type Create=extern "C" fn(*mut c_void,u32,u32)->u32;
 type Update=extern "C" fn(*mut c_void,u32,*const u8,usize,u32)->i32;
 type Draw=extern "C" fn(*mut c_void,u32,f32,f32,f32,f32,f32,f32,f32,f32)->i32;
 type Destroy=extern "C" fn(*mut c_void,u32);
-#[repr(C)]struct DrawApi{size:u32,ctx:*mut c_void,width:f32,height:f32,rect:Option<Rect>,previous_to_text_px:[usize;4],text_px:Option<TextPx>,previous_to_canvas:[usize;4],create:Option<Create>,update:Option<Update>,draw:Option<Draw>,destroy:Option<Destroy>}
+#[repr(C)]struct DrawApi{size:u32,ctx:*mut c_void,width:f32,height:f32,rect:Option<Rect>,rect_outline:usize,line:Option<Line>,previous_to_text_px:[usize;2],text_px:Option<TextPx>,measure_px:Option<MeasurePx>,previous_to_canvas:[usize;3],create:Option<Create>,update:Option<Update>,draw:Option<Draw>,destroy:Option<Destroy>}
 static ACTIVE:AtomicBool=AtomicBool::new(false);
 static BASE:AtomicUsize=AtomicUsize::new(0);
 static BUILD:AtomicU32=AtomicU32::new(0);
@@ -29,10 +31,11 @@ static HANDLE:Mutex<Handle>=Mutex::new(Handle{id:0,generation:0});
 static TILES:OnceLock<Vec<Tile>>=OnceLock::new();
 struct Frame{stamp:Instant,visible:bool,seq:u64,commands:Vec<Cmd>}
 static FRAME:Mutex<Option<Frame>>=Mutex::new(None);
-#[derive(Clone)]struct Notice{version:Vec<u8>,alpha:f32}
+struct Notice{versions:nu::Versions,start:Instant}
 static NOTICE:Mutex<Option<Notice>>=Mutex::new(None);
-struct Render{ui:Option<Ui>,probe:Option<Instant>,covered:Option<bool>,canvas:u32,update_seq:Option<u64>,pixels:Vec<u8>,last_reason:u8,attempt:Option<Instant>,logged_draw:bool}
-static RENDER:Mutex<Render>=Mutex::new(Render{ui:None,probe:None,covered:None,canvas:0,update_seq:None,pixels:Vec::new(),last_reason:255,attempt:None,logged_draw:false});
+static NOTICE_ART:OnceLock<Vec<u8>>=OnceLock::new();
+struct Render{ui:Option<Ui>,probe:Option<Instant>,covered:Option<bool>,canvas:u32,notice_canvas:u32,notice_ready:bool,update_seq:Option<u64>,pixels:Vec<u8>,last_reason:u8,attempt:Option<Instant>,logged_draw:bool}
+static RENDER:Mutex<Render>=Mutex::new(Render{ui:None,probe:None,covered:None,canvas:0,notice_canvas:0,notice_ready:false,update_seq:None,pixels:Vec::new(),last_reason:255,attempt:None,logged_draw:false});
 pub fn active()->bool{ACTIVE.load(O::Acquire)}
 fn log(s:&str){let p=LOG_FN.load(O::Acquire);if p!=0{let f:Log=unsafe{std::mem::transmute(p)};f(LOG_CTX.load(O::Relaxed)as *mut c_void,2,view(s.as_bytes()));}}
 pub fn load_art(dir:&Path,base:usize,build:u32)->bool{
@@ -41,6 +44,12 @@ pub fn load_art(dir:&Path,base:usize,build:u32)->bool{
   let Ok(meta)=std::fs::metadata(&p)else{return false};if meta.len()>32*1024*1024{return false}
   let Some(tiles)=std::fs::read(p).ok().and_then(|b|rc::parse(&b))else{return false};
   let _=TILES.set(tiles);
+ }
+ if NOTICE_ART.get().is_none(){
+  let p=dir.join("notice-card.rgba");let expected=(nu::PX_W*nu::PX_H*4)as u64;
+  if std::fs::metadata(&p).is_ok_and(|m|m.len()==expected){
+   if let Ok(bytes)=std::fs::read(&p){if bytes.len()as u64==expected{let _=NOTICE_ART.set(bytes);}}
+  }
  }
  BASE.store(base,O::Release);BUILD.store(build,O::Release);true
 }
@@ -52,21 +61,30 @@ pub fn publish(commands:&[Cmd],visible:bool){
   }else{*f=Some(Frame{stamp:Instant::now(),visible,seq:1,commands:commands.to_vec()});}
  }
 }
-pub fn notice(version:&[u8],alpha:f32){if let Ok(mut n)=NOTICE.lock(){*n=if alpha>0.{Some(Notice{version:version.to_vec(),alpha})}else{None};}}
+pub fn notice(input:Option<(&nu::Versions,u64)>){
+ if let Ok(mut n)=NOTICE.lock(){
+  if let Some((versions,elapsed))=input{
+   if n.as_ref().map_or(true,|old|old.versions!=*versions){
+    let now=Instant::now();
+    *n=Some(Notice{versions:versions.clone(),start:now.checked_sub(Duration::from_millis(elapsed)).unwrap_or(now)});
+   }
+  }else{*n=None;}
+ }
+}
 #[no_mangle]pub unsafe extern "C" fn vise_plugin_init(host:*const Host,info:*mut Info)->Status{
  if host.is_null()||info.is_null(){return 1}
  // Read only the size tag before requiring the entire prefix.
  if (*host).size<size_of::<Host>()as u32||(*host).major!=1||(*host).minor<10{return 3}
  let h=&*host;let Some(register)=h.register else{return 3};
  if active(){return 4}
- *info=Info{size:size_of::<Info>()as u32,major:1,minor:10,name:view(b"Better Vitals"),version:view(b"2.2.4"),author:view(b"SalimLabz")};
+ *info=Info{size:size_of::<Info>()as u32,major:1,minor:10,name:view(b"Better Vitals"),version:view(b"3.0.0"),author:view(b"SalimLabz")};
  let mut handle=Handle::default();let result=register(h.ctx,on_hud,std::ptr::null_mut(),&mut handle);
  if result!=0||handle.id==0{return if result==0{7}else{result}}
  if let Ok(mut v)=HANDLE.lock(){*v=handle;}
  LOG_CTX.store(h.ctx as usize,O::Release);LOG_FN.store(h.log.map(|v|v as usize).unwrap_or(0),O::Release);
  ACTIVE.store(true,O::Release);
  crate::hook::register_vh_once();
- log("Better Vitals 2.2.4: VISE overlay HUD callback registered; independent pause and freshness gate.");
+ log("Better Vitals 3.0.0: VISE overlay HUD callback registered; independent pause and freshness gate.");
  0
 }
 #[no_mangle]pub unsafe extern "C" fn vise_plugin_shutdown(host:*const Host){
@@ -78,7 +96,7 @@ pub fn notice(version:&[u8],alpha:f32){if let Ok(mut n)=NOTICE.lock(){*n=if alph
  if let Ok(mut f)=FRAME.lock(){*f=None;}
  if let Ok(mut n)=NOTICE.lock(){*n=None;}
  // Host owns its canvas resources and tears them down with its overlay.
- if let Ok(mut r)=RENDER.lock(){r.canvas=0;r.update_seq=None;r.logged_draw=false;r.ui=None;r.probe=None;r.covered=None;}
+ if let Ok(mut r)=RENDER.lock(){r.canvas=0;r.notice_canvas=0;r.notice_ready=false;r.update_seq=None;r.logged_draw=false;r.ui=None;r.probe=None;r.covered=None;}
 }
 extern "C" fn on_hud(_:*mut c_void,draw:*const DrawApi){
  if !active()||draw.is_null(){return}
@@ -112,7 +130,42 @@ extern "C" fn on_hud(_:*mut c_void,draw:*const DrawApi){
  let sx=d.width/1920.;let sy=d.height/1080.;
  let ok=paint(d.ctx,r.canvas,rc::X*sx,rc::Y*sy,300.*sx,30.*sy,1.,1.,1.,1.);
  if ok!=0&&!r.logged_draw{r.logged_draw=true;log("BV drawable HUD: first VISE canvas drawn");}
- if let (Ok(n),Some(rect),Some(text))=(NOTICE.try_lock(),d.rect,d.text_px){if let Some(n)=n.as_ref(){let a=n.alpha;rect(d.ctx,0.745*d.width,0.060*d.height,0.235*d.width,0.078*d.height,0.075,0.09,0.114,0.88*a,0.);rect(d.ctx,0.745*d.width,0.060*d.height,0.003*d.width,0.078*d.height,0.357,0.788,0.612,a,0.);text(d.ctx,0.758*d.width,0.070*d.height,view(b"Better Vitals updated successfully"),18.*sy,0,0.92,0.94,0.95,a,0);text(d.ctx,0.758*d.width,0.104*d.height,view(&n.version),21.*sy,0,0.357,0.788,0.612,a,0);}}
+ if let Ok(n)=NOTICE.try_lock(){if let Some(n)=n.as_ref(){
+  let elapsed=n.start.elapsed().as_millis().min(u64::MAX as u128)as u64;
+  let a=nu::opacity(elapsed);
+  if a<=0.{return}
+  let scale=sx.min(sy);let x=d.width-(38.+nu::W-nu::slide(a))*scale;let y=64.*scale;
+  if !r.notice_ready{if let Some(bytes)=NOTICE_ART.get(){
+   if r.notice_canvas==0{r.notice_canvas=create(d.ctx,nu::PX_W,nu::PX_H);}
+   if r.notice_canvas!=0{r.notice_ready=update(d.ctx,r.notice_canvas,bytes.as_ptr(),bytes.len(),nu::PX_W*4)!=0;}
+  }}
+  if r.notice_ready{
+   paint(d.ctx,r.notice_canvas,x,y,nu::W*scale,nu::H*scale,1.,1.,1.,a);
+  }else if let (Some(rect),Some(text))=(d.rect,d.text_px){
+   rect(d.ctx,x,y,nu::W*scale,nu::H*scale,0.12,0.10,0.17,0.95*a,13.*scale);
+   rect(d.ctx,x+19.*scale,y+25.*scale,53.*scale,53.*scale,0.83,0.70,0.93,a,10.*scale);
+   text(d.ctx,x+45.5*scale,y+40.*scale,view(b"BV"),20.*scale,2,0.15,0.10,0.20,a,1);
+   text(d.ctx,x+86.*scale,y+19.*scale,view(b"Better Vitals"),20.*scale,2,0.98,0.95,1.,a,0);
+   text(d.ctx,x+87.*scale,y+46.*scale,view(b"Updated successfully"),14.*scale,0,0.80,0.76,0.86,a,0);
+  }
+  if let Some(text)=d.text_px{
+   let size=nu::font_size(&n.versions)*scale;let tx=x+nu::TEXT_X*scale;let ty=y+nu::TEXT_Y*scale;
+   let mut width=n.versions.old.as_bytes().len()as f32*size*0.66;let mut height=0.;
+   if let Some(m)=d.measure_px{m(d.ctx,view(n.versions.old.as_bytes()),size,2,&mut width,&mut height);}
+   if !width.is_finite()||width<=0.{width=n.versions.old.as_bytes().len()as f32*size*0.66;}
+   let ax=tx+width+10.*scale;let cy=ty+7.5*scale;
+   let (red,green,blue)=(0.851,0.722,0.961);
+   text(d.ctx,tx,ty,view(n.versions.old.as_bytes()),size,2,red,green,blue,a,0);
+   if let Some(line)=d.line{
+    let thickness=1.7*scale;
+    line(d.ctx,ax,cy,ax+19.*scale,cy,red,green,blue,a,thickness);
+    line(d.ctx,ax+13.*scale,cy-5.*scale,ax+19.*scale,cy,red,green,blue,a,thickness);
+    line(d.ctx,ax+13.*scale,cy+5.*scale,ax+19.*scale,cy,red,green,blue,a,thickness);
+   }else{text(d.ctx,ax,ty,view(b"->"),size,2,red,green,blue,a,0);}
+   text(d.ctx,ax+29.*scale,ty,view(n.versions.new.as_bytes()),size,2,red,green,blue,a,0);
+  }
+ }}
+
 }
 #[cfg(test)]mod tests{
  use super::*;
@@ -122,6 +175,8 @@ extern "C" fn on_hud(_:*mut c_void,draw:*const DrawApi){
   assert_eq!(std::mem::offset_of!(Host,unregister),160);
   assert_eq!(size_of::<Info>(),56);
   assert_eq!(size_of::<DrawApi>(),136);
+  assert_eq!(std::mem::offset_of!(DrawApi,line),40);
+  assert_eq!(std::mem::offset_of!(DrawApi,measure_px),72);
   assert_eq!(std::mem::offset_of!(DrawApi,create),104);
   assert_eq!(std::mem::offset_of!(DrawApi,draw),120);
  }

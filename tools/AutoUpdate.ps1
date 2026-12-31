@@ -37,27 +37,32 @@ try{
     # Retry a transaction only if complete rollback is verified.
     Apply-AutoInstall $info $source $verified $gameName {param($message) Log $message}
     Log "Installed $($verified.version); active at next game launch"
-    # Local, generated notification texture (the updater never runs downloaded code).
-    try {
-        Add-Type -AssemblyName System.Drawing
-        $bmp=[Drawing.Bitmap]::new(740,164,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
-        $g=[Drawing.Graphics]::FromImage($bmp)
-        $bg=[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(225,19,23,29))
-        $fg=[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(255,235,239,243))
-        $accent=[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(255,91,201,156))
-        $font=[Drawing.Font]::new('Segoe UI',27,[Drawing.FontStyle]::Bold,[Drawing.GraphicsUnit]::Pixel)
-        $sub=[Drawing.Font]::new('Segoe UI',24,[Drawing.FontStyle]::Bold,[Drawing.GraphicsUnit]::Pixel)
-        try {
-            $g.Clear([Drawing.Color]::Transparent)
-            $g.FillRectangle($bg,0,0,740,164);$g.FillRectangle($accent,0,0,8,164)
-            $g.DrawString('Better Vitals updated successfully',$font,$fg,34,32)
-            $arrow=[char]0x2192
-            $g.DrawString("v$installed  $arrow  v$($verified.version)",$sub,$accent,34,91)
-            $bmp.Save((Join-Path $info.Assets 'update-notice.png'),[Drawing.Imaging.ImageFormat]::Png)
-        }finally{$font.Dispose();$sub.Dispose();$bg.Dispose();$fg.Dispose();$accent.Dispose();$g.Dispose();$bmp.Dispose()}
+    # The receipt is authoritative; optional fallback art cannot prevent the notice.
+    try{
         Set-Content -LiteralPath (Join-Path $info.Assets 'update-notice.txt') -Value "$installed $($verified.version)" -Encoding ASCII
-    }catch{Log "Notification unavailable: $($_.Exception.Message)"}
+        Add-Type -AssemblyName System.Drawing
+        $card=[Drawing.Bitmap]::new((Join-Path $info.Assets 'notice-card.png'))
+        $arrow=[Drawing.Bitmap]::new((Join-Path $info.Assets 'notice-arrow.png'))
+        $bmp=[Drawing.Bitmap]::new($card.Width,$card.Height,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $g=[Drawing.Graphics]::FromImage($bmp)
+        $accent=[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(255,217,184,245))
+        $oldText="v$installed";$newText="v$($verified.version)"
+        $size=[Math]::Max(33.,51.*[Math]::Min(1.,29./($oldText.Length+$newText.Length+3)))
+        $font=[Drawing.Font]::new('Segoe UI',[single]$size,[Drawing.FontStyle]::Bold,[Drawing.GraphicsUnit]::Pixel)
+        try{
+            $g.Clear([Drawing.Color]::Transparent)
+            $g.DrawImage($card,0,0,$bmp.Width,$bmp.Height)
+            $g.TextRenderingHint=[Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+            $x=261;$y=199
+            $g.DrawString($oldText,$font,$accent,$x,$y)
+            $ax=[int]($x+$g.MeasureString($oldText,$font).Width+20)
+            $g.DrawImage($arrow,$ax,213,60,33)
+            $g.DrawString($newText,$font,$accent,($ax+87),$y)
+            $bmp.Save((Join-Path $info.Assets 'update-notice.png'),[Drawing.Imaging.ImageFormat]::Png)
+        }finally{$font.Dispose();$accent.Dispose();$g.Dispose();$bmp.Dispose();$arrow.Dispose();$card.Dispose()}
+    }catch{Log "Notification fallback unavailable: $($_.Exception.Message)"}
 }catch{Log "Update skipped [$phase]: $($_.Exception.Message)"}finally{
     if($tmp){Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue}
     if($locked){$mutex.ReleaseMutex()};$mutex.Dispose()
 }
+
