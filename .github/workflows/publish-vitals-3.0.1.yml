@@ -1,0 +1,87 @@
+name: Publish tested Better Vitals 3.0.1
+on:
+  push:
+    branches: [publish-bettervitals-301]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'SalimLabz/GTA-VI-Better-Vitals'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: SalimLabz/GTA-VI-Better-Vitals
+      TAG: v3.0.1
+      BUILD_COMMIT: 6a6143a4aefec3451b4d29cad935518164fa4888
+      BUILD_RUN: '52974239578'
+      ARTIFACT_ID: '18333945705'
+      ARTIFACT_SHA: f4f1d5d69469dd7bb3b74a15e6c2b1edaa8869020e8749129202ac448d542fa4
+      ZIP: GTA-VI-Better-Vitals-3.0.1-Windows.zip
+      SETUP: GTA-VI-Better-Vitals-3.0.1-Setup.zip
+    steps:
+      - name: Verify the exact successful build and tested packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run view "$BUILD_RUN" --repo "$GH_REPO" --json conclusion,headSha > build.json
+          python -c 'import json,os; b=json.load(open("build.json")); assert b["conclusion"]=="success" and b["headSha"]==os.environ["BUILD_COMMIT"]'
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" > artifact.json
+          python -c 'import json,os; a=json.load(open("artifact.json")); assert not a["expired"] and a["workflow_run"]["id"]==int(os.environ["BUILD_RUN"]) and a["digest"]=="sha256:"+os.environ["ARTIFACT_SHA"]'
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > verified-artifact.zip
+          echo "$ARTIFACT_SHA  verified-artifact.zip" | sha256sum -c -
+          mkdir delivery
+          python - <<'PY'
+          import zipfile,os,pathlib
+          names = {os.environ['ZIP'], os.environ['SETUP'], os.environ['ZIP']+'.sha256', os.environ['SETUP']+'.sha256', 'RELEASE-NOTES.md'}
+          with zipfile.ZipFile('verified-artifact.zip') as z:
+              assert z.testzip() is None
+              assert names.issubset(set(z.namelist()))
+              for name in names:
+                  pathlib.Path('delivery',name).write_bytes(z.read(name))
+          PY
+          cd delivery
+          sha256sum -c "$ZIP.sha256"
+          sha256sum -c "$SETUP.sha256"
+          python - <<'PY'
+          import hashlib,json,zipfile,os
+          for name in (os.environ['ZIP'],os.environ['SETUP']):
+              with zipfile.ZipFile(name) as z:
+                  assert z.testzip() is None
+                  names={n.replace(chr(92),'/'):n for n in z.namelist()}
+                  manifest=next(n for n in names if n.endswith('release.json'))
+                  prefix=manifest[:-len('release.json')]
+                  m=json.loads(z.read(names[manifest]).decode('utf-8-sig'))
+                  assert m['version']=='3.0.1'
+                  for path,digest in m['files'].items(): assert hashlib.sha256(z.read(names[prefix+'payload/'+path])).hexdigest()==digest,path
+                  if name==os.environ['SETUP']: assert z.read(names['Better Vitals Setup.exe'])[:2]==b'MZ'
+                  print('Verified',name,len(m['files']))
+          PY
+      - name: Publish new release without modifying prior releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/releases/latest" --jq .tag_name | grep -Fx v3.0.0
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then echo "Release already exists"; exit 1; fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then echo "Tag already exists"; exit 1; fi
+          cat > notes.md <<'NOTES'
+          ## What's fixed
+          - Preserve the native bonus-gauge animation phase across brief radar hiding and frame stalls, preventing the incorrect backward jump during refill.
+          - Restore the approved branded update notification, including the version row, arrow and green check.
+          - Integrate the validated Tequila shutdown delay and live-process checks in automatic updates, preserving checksum, file-lock and rollback protections.
+
+          **Validation:** 92 Windows Rust tests passed, package/upgrade and shutdown checks passed, and the tested candidate was approved in live gameplay by the project owner.
+
+          ## Downloads
+          - **Setup.zip**: extract the entire archive and run Better Vitals Setup.exe with GTA VI and the launcher closed.
+          - **Windows.zip**: automatic-updater package.
+          - SHA-256 files verify the corresponding archives.
+          NOTES
+          gh release create "$TAG" "delivery/$SETUP" "delivery/$SETUP.sha256" "delivery/$ZIP" "delivery/$ZIP.sha256" --repo "$GH_REPO" --target "$BUILD_COMMIT" --draft --title "Better Vitals 3.0.1" --notes-file notes.md
+          mkdir verify
+          gh release download "$TAG" --repo "$GH_REPO" --pattern '*.zip' --pattern '*.sha256' --dir verify
+          for f in "$ZIP" "$ZIP.sha256" "$SETUP" "$SETUP.sha256"; do cmp "delivery/$f" "verify/$f"; done
+          (cd verify && sha256sum -c "$ZIP.sha256" && sha256sum -c "$SETUP.sha256")
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --latest
+          gh api "repos/$GH_REPO/releases/latest" --jq .tag_name | grep -Fx "$TAG"
