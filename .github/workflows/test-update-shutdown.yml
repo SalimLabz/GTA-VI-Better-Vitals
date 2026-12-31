@@ -1,0 +1,15 @@
+name: Test Better Vitals shutdown guard
+on:
+  push:
+    branches: [test-bettervitals-updater-shutdown]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Windows PowerShell shutdown guard
+        shell: powershell
+        run: .\tools\Test-UpdateShutdown.ps1
