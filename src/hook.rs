@@ -60,11 +60,32 @@ const ASSETS:[&str;75]=["base","critical_fill","critical_icon","loss","notch","c
  "gold_focus_icon","gold_focus_fill","gold_focus_join","gold_focus_bonus","gold_focus_bonus_join","gold_focus_gain_icon",
  "armor_left","armor_body","armor_right",
  "health_sweep_body","health_sweep_right","stamina_sweep_body","stamina_sweep_right","focus_sweep_body","focus_sweep_right","oxygen_fill","oxygen_icon","oxygen_loss_icon","oxygen_gain_icon","focus_flash_right","focus_normal_right","gold_focus_normal_right","focus_bonus_flash_right","health_normal_right","gold_health_normal_right","stamina_normal_right","gold_stamina_normal_right","oxygen_join","oxygen_right","critical_right"];
-struct Art([i32;75]);
+// Single-quad fill atlas. Fixed-radius artwork is prepared at representative
+// widths; destination width remains continuous. No seam between body and end.
+type DrawPart=extern "C" fn(i32,f32,f32,f32,f32,f32,f32,f32,f32,f32);
+const CAP_IDS:[usize;19]=[3,13,20,27,36,42,48,55,57,59,65,66,67,68,69,70,71,73,74];
+struct Art([i32;75],Option<DrawPart>,[i32;19],i32);
 impl Art{
- fn load(a:&Api)->Option<Self>{let mut ids=[0;75];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}(a.preload)(ids.as_ptr(),75);Some(Self(ids))}
+ fn load(a:&Api)->Option<Self>{let mut ids=[0;75];for (i,n) in ASSETS.iter().enumerate(){let p=CString::new(format!("BetterVitals/{}.png",n)).ok()?;ids[i]=(a.texture)(p.as_ptr());if ids[i]<0{a.message(&format!("Better Vitals: cannot load {n}"));return None}}let part=unsafe{sym::<DrawPart>(b"drawImagePart\0")};
+  let mut atlas=[-1;19];
+  if part.is_some(){for (i,cap) in CAP_IDS.iter().copied().enumerate(){let n=CString::new(format!("BetterVitals/{}_atlas.png",ASSETS[cap])).ok()?;atlas[i]=(a.texture)(n.as_ptr());if atlas[i]<0{a.message("BV: missing continuous fill atlas");return None}}(a.preload)(atlas.as_ptr(),atlas.len() as i32);}
+  else{a.message("BV: drawImagePart unavailable; legacy fill fallback");}
+  let clear=(a.texture)(b"BetterVitals/clear_hud.png\0".as_ptr().cast());
+  if clear<0{return None}
+  (a.preload)(ids.as_ptr(),75);Some(Self(ids,part,atlas,clear))}
+ fn clear(&self,a:&Api){(a.draw)(self.3,34./1920.,1040./1080.,299./1920.,35./1080.,1.);}
+
  #[inline] fn draw(&self,a:&Api,id:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let alpha=if matches!(id,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=60|65|66|68..=73){alpha*0.90}else{alpha};if w>0.&&alpha>0.005{(a.draw)(self.0[id],x/1920.,y/1080.,w/1920.,h/1080.,alpha);}}
- fn cap(&self,a:&Api,body:usize,cap:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){let r=w.min(if matches!(cap,3|8|13|20|27|36|42|48|55|57|59|64..=71|73|74){4.}else{2.});self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);}
+ fn cap(&self,a:&Api,body:usize,cap:usize,x:f32,y:f32,w:f32,h:f32,alpha:f32){
+  if w<=0.||alpha<=0.005{return}
+  if let (Some(part),Some(i))=(self.1,CAP_IDS.iter().position(|v|*v==cap)){
+   let (sx,sw)=crate::core::fill_atlas(w);
+   let alpha=if matches!(body,11..=14|18..=21|25..=28|32|34..=37|40..=43|46..=49|51..=60|65|66|68..=73){alpha*0.90}else{alpha};
+   part(self.2[i],sx,2.,sw,68.,x/1920.,y/1080.,w/1920.,h/1080.,alpha);
+  }else{
+   let r=w.min(4.);self.draw(a,body,x,y,w-r,h,alpha);self.draw(a,cap,x+w-r,y,r,h,alpha);
+  }
+ }
  fn frame(&self,a:&Api,g:&[Gauge;3],d:&Damage,display:[f32;2],armor:&Armor,oxygen:&OxygenMeter,oxygen_display:f32,now:u64,hud_alpha:f32,beat:Option<u64>,theme:ThemeVisual){
   let (shift,armor_y,armor_h)=armor_layout(armor.opacity);
   let fill_y=1056.-shift;
@@ -385,7 +406,7 @@ extern "C" fn run(){
  let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut native=NativeHud::new(&ui);let mut bonus_bases:[NativeBonus;3]=std::array::from_fn(|_|NativeBonus::default());
  let optional=[FADED,CINEMA,TIMER].map(|id|(a.exists)(id)!=0);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.1 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.2 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
  let start=Instant::now();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();
@@ -401,7 +422,7 @@ extern "C" fn run(){
  let mut loading_enabled=(a.exists)(LOADING_ACTIVE)!=0;let mut loading=None;let mut next_loading=0;let mut startup=StartupGate::default();
  a.message(&format!("BV native bonus tracking active; loading native={loading_enabled}"));
  a.message(&format!("BV Focus: rank-33 capacity reader enabled={rank_enabled}"));
- let mut perf=TickPerf::default();let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];
+ let mut was_drawn=false;let mut clear_until=0u64;let mut perf=TickPerf::default();let mut p=[0u64;2];let mut model=0;let mut stable_at=0;let mut valid=false;let mut last=0;let mut next_context=0;let mut next_sample=0;let mut next_max=0;let mut max=[None;2];
  loop{
   let tick_start=Instant::now();
   let now=start.elapsed().as_millis()as u64;let dt=now.saturating_sub(last);last=now;
@@ -421,13 +442,13 @@ extern "C" fn run(){
    if t.elapsed().as_micros()>5000{loading_enabled=false;loading=None;a.message("BV loading native slow; native HUD startup gate only");}
   }
   let wheel=ui.wheel;
-  let blocking=!valid||MENU.load(O::Relaxed)!=0||ui.explicit_hard||cx.black||cx.cinema||(cx.paused&&!wheel);
+  let blocking=!valid||MENU.load(O::Relaxed)!=0||ui.explicit_hard||ui.observed[0]==Some(true)||cx.black||cx.cinema||(cx.paused&&!wheel);
   let hard=blocking||native_state.radar==Slot::Unknown||native_state.navigation==Slot::Visible||loading==Some(true);
   let soft=!native_state.show(hard,wheel);
   if diag&&diag_count<240&&now>=diag_next {
-   let current=(ui.observed,blocking,soft,wheel);
+   let current=(ui.observed,blocking,soft,wheel,ui.covered,ui.covering_hash);
    if previous_ui!=Some(current)||previous_native!=Some(native_state){
-    a.message(&format!("BV native HUD: {:?} blocking={} visible={} wheel={} screens={:?}",native_state,hard,!soft,wheel,current.0));
+    a.message(&format!("BV native HUD: {:?} blocking={} visible={} wheel={} screens={:?} covered={:?} covering_hash={:?}",native_state,hard,!soft,wheel,current.0,current.4,current.5));
     previous_ui=Some(current);previous_native=Some(native_state);diag_count+=1;diag_next=now+250;
    }
   }
@@ -513,7 +534,13 @@ extern "C" fn run(){
   // A separate visual deadline ensures a full blue frame before handoff.
   let oxygen_display=oxygen_visual.step_value(oxygen.ratio(),1.,dt,27.,Some(120));
   if drawn&&valid{
+   was_drawn=true;clear_until=0;
    art.frame(&a,&gauges,&damage,display,&armor,&oxygen,oxygen_display,now,alpha,audio.beat,adrenaline.state.visual(now));
+  }else{
+   // A transparent, non-zero-opacity draw requests a repaint of the old HUD
+   // area on the loader's next published frame; never touches other mods.
+   if was_drawn{was_drawn=false;clear_until=now+500;a.message("BV: hide transition, transparent HUD repaint requested");}
+   if now<clear_until{art.clear(&a);}
   }
   if notice.as_mut().is_some_and(|n|n.draw(&a,now,drawn&&!hard&&!soft&&visible)){notice=None;}
   cal.save(now);

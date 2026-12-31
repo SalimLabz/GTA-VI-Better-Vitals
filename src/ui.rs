@@ -11,10 +11,12 @@ fn read(a:usize,b:&mut [u8])->bool {
 fn val<const N:usize>(a:usize)->Option<[u8;N]>{let mut b=[0;N];read(a,&mut b).then_some(b)}
 fn pointer(a:usize)->Option<usize>{val::<8>(a).map(|b|u64::from_le_bytes(b) as usize).filter(|p|ptr(*p))}
 fn flag<const N:usize>(a:usize)->Option<bool>{val::<N>(a).map(|b|b.iter().any(|x|*x!=0))}
+// Covering screen identifiers from HUD Manager (MIT), 1.0.2.1.
+const COVERING:[u32;9]=[0x01C46AD2,0x72417E17,0x4CE02008,0x81B00DFB,0x4BE46800,0x8BFDEBA1,0xD18A333E,0xA053BDA2,0x85F484DE];
 const HASH:[u32;5]=[0x01C46AD2,0x4CE02008,0x2C790E9C,0x3D88F3F5,0x944FA9D9];
 #[derive(Default)]
 pub struct Ui {base:usize,p:[usize;5],vt:[usize;5],seen:[bool;5],known_table:bool, next:u64,refresh:u64,
-    scan:Option<(usize,usize,usize,[usize;5])>, shop:Latch, pub hard:bool,pub explicit_hard:bool,pub soft:bool,pub wheel:bool,pub observed:[Option<bool>;5],last_ok:u64, slow:u8}
+    scan:Option<(usize,usize,usize,[usize;5])>, shop:Latch, pub hard:bool,pub explicit_hard:bool,pub soft:bool,pub wheel:bool,pub observed:[Option<bool>;5],pub covered:Option<bool>,pub covering_hash:Option<u32>,last_ok:u64, slow:u8}
 impl Ui {
     pub fn new(base:usize,build:u32)->Self {
         if ptr(base)&&build==1794606036&&val::<12>(base+0x022DAF20)==Some([0x48,0x83,0xEC,0x28,0x48,0x83,0xB9,0xC0,1,0,0,0]) {Self{base,..Self::default()}} else {Self::default()}
@@ -24,6 +26,30 @@ impl Ui {
         let m=pointer(self.base+0x0999ABD8)?;let h=val::<10>(m+0x20)?;
         let p=u64::from_le_bytes(h[..8].try_into().ok()?)as usize;let n=u16::from_le_bytes(h[8..].try_into().ok()?)as usize;
         (ptr(p)&&n>0&&n<=4096).then_some((p,n))
+    }
+    // Read the covering-screen table directly, independently of the weapon
+    // wheel cache. The table identity and matching entry are checked twice.
+    // The upstream screen rule uses the same visibility fields; its layout
+    // is not restricted to the legacy component vtable.
+    fn covering_screen(&self)->Option<(bool,Option<u32>)>{
+        let (p,n)=self.header()?;
+        if n>256{return None;}
+        let mut table=[0u8;4096];
+        if !read(p,&mut table[..n*16]){return None;}
+        let mut active=None;
+        for (i,e) in table[..n*16].chunks_exact(16).enumerate(){
+            let h=u32::from_le_bytes(e[..4].try_into().ok()?);
+            if !COVERING.contains(&h){continue;}
+            let q=u64::from_le_bytes(e[8..16].try_into().ok()?) as usize;
+            if !ptr(q){return None;}
+            let bytes=val::<7>(q+0x34)?;
+            if val::<16>(p+i*16)?.as_slice()!=e{return None;}
+            let bits=u32::from_le_bytes(bytes[..4].try_into().ok()?);
+            let mask=u16::from_le_bytes(bytes[4..6].try_into().ok()?);
+            if component_visible(bits,mask,bytes[6]){active=Some(h);break;}
+        }
+        if self.header()!=Some((p,n)){return None;}
+        Some((active.is_some(),active))
     }
     fn component(&mut self,i:usize)->Option<bool> {
         if self.p[i]==0 {return self.known_table.then_some(false);}
@@ -39,6 +65,7 @@ impl Ui {
     pub fn tick(&mut self,now:u64){
         if self.base==0||now<self.next{return}
         self.next=now+100;let t=Instant::now();
+        let cover=self.covering_screen();self.covered=cover.map(|v|v.0);self.covering_hash=cover.and_then(|v|v.1);
         // One bounded chunk per sample. No partial table is ever published.
         if self.scan.is_none()&&now>=self.refresh {
             self.refresh=now+1500;
@@ -60,7 +87,7 @@ impl Ui {
         let x=flag::<4>(b+0x07453ED0);let m=pointer(b+0x09E24DF8).and_then(|p|flag::<4>(p+0x14));
         self.shop.step(v[1],now,650,5000);
         self.wheel=v[2]==Some(true);
-        self.explicit_hard=self.shop.active||(!self.wheel&&v[0]==Some(true));
+        self.explicit_hard=self.shop.active||self.covered==Some(true)||v[0]==Some(true);
         let hard=[a,f,s,v[0]];
         if hard.iter().any(Option::is_some){self.last_ok=now;self.hard=hard.contains(&Some(true))||self.shop.active;}
         else if now.saturating_sub(self.last_ok)>1500 {self.hard=self.shop.active;}

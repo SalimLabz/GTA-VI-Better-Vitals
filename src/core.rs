@@ -1005,3 +1005,25 @@ mod native_oxygen_regressions {
   assert_eq!(o.ratio(),None);
  }
 }
+
+// Atlas pixel rectangles are in source pixels (4x). 2px padding on either side.
+// Nearest nominal width minimizes relative corner-radius distortion.
+pub fn fill_atlas(w:f32)->(f32,f32){
+ const WIDTHS:[u32;10]=[8,12,18,26,36,48,64,80,100,120];
+ let mut x=2u32;let mut best=(2.,32.);let mut error=f32::INFINITY;
+ for n in WIDTHS {
+  let e=(w/n as f32-1.).abs();
+  if e<error{error=e;best=(x as f32,(n*4)as f32);}
+  x+=n*4+4;
+ }
+ best
+}
+#[test]
+fn continuous_fill_atlas_keeps_width_and_radius(){
+ for i in 1..=1200 {
+  let w=i as f32/10.;let (sx,sw)=fill_atlas(w);
+  assert!(sx>=2.&&sw>=32.&&sw<=480.);
+  if w>=8. {assert!((w/(sw/4.)-1.).abs()<=0.25);}
+ }
+ assert_eq!(fill_atlas(8.),(2.,32.));assert_eq!(fill_atlas(12.),(38.,48.));
+}
