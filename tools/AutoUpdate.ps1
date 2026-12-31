@@ -51,8 +51,7 @@ try{
             $g.Clear([Drawing.Color]::Transparent)
             $g.FillRectangle($bg,0,0,740,164);$g.FillRectangle($accent,0,0,8,164)
             $g.DrawString('Better Vitals updated successfully',$font,$fg,34,32)
-            $arrow=[char]0x2192
-            $g.DrawString("v$installed  $arrow  v$($verified.version)",$sub,$accent,34,91)
+            $g.DrawString("v$installed  ->  v$($verified.version)",$sub,$accent,34,91)
             $bmp.Save((Join-Path $info.Assets 'update-notice.png'),[Drawing.Imaging.ImageFormat]::Png)
         }finally{$font.Dispose();$sub.Dispose();$bg.Dispose();$fg.Dispose();$accent.Dispose();$g.Dispose();$bmp.Dispose()}
         Set-Content -LiteralPath (Join-Path $info.Assets 'update-notice.txt') -Value "$installed $($verified.version)" -Encoding ASCII
@@ -61,3 +60,4 @@ try{
     if($tmp){Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue}
     if($locked){$mutex.ReleaseMutex()};$mutex.Dispose()
 }
+

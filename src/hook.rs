@@ -361,14 +361,29 @@ type NoticeRect=extern "C" fn(f32,f32,f32,f32,u32);
 type NoticeText=extern "C" fn(*const c_char,f32,f32,f32,u32,i32,i32);
 type NoticeFont=extern "C" fn(*const c_char,i32,i32)->i32;
 struct UpdateNotice {texture:Option<i32>,draw_api:Option<(NoticeRect,NoticeText,i32)>,version:CString,start:Option<u64>,receipt:PathBuf}
+// Only emit ASCII to both native text renderers: their fonts may not contain
+// the Unicode arrow U+2192 (shown as a question mark in VISE).
+fn notice_version(text:&str)->Option<CString>{
+ let mut v=text.split_whitespace();let old=v.next()?;let new=v.next()?;
+ let parts=old.split('.').collect::<Vec<_>>();
+ if old==new||new!=env!("CARGO_PKG_VERSION")||v.next().is_some()||!(2..=4).contains(&parts.len())||old.len()>20||parts.iter().any(|p|p.is_empty()||!p.bytes().all(|b|b.is_ascii_digit())){return None}
+ CString::new(format!("v{old}  ->  v{new}")).ok()
+}
+#[cfg(test)]
+#[test]fn notice_uses_ascii_separator(){
+ let current=env!("CARGO_PKG_VERSION");
+ let label=notice_version(&format!("2.2.4 {current}\r\n")).unwrap();
+ assert_eq!(label.to_str().unwrap(),format!("v2.2.4  ->  v{current}"));
+ assert!(label.as_bytes().is_ascii());
+ for invalid in [format!("{current} {current}"),format!("2.2.4 {current} extra"),format!("2.2.? {current}"),"2.2.4 0.0.0".to_owned()]{
+  assert!(notice_version(&invalid).is_none());
+ }
+}
 impl UpdateNotice {
  fn load(a:&Api,dir:&std::path::Path)->Option<Self>{
   let receipt=dir.join("update-notice.txt");
   let text=std::fs::read_to_string(&receipt).ok()?;
-  let mut v=text.split_whitespace();let old=v.next()?;let new=v.next()?;
-  let parts=old.split('.').collect::<Vec<_>>();
-  if old==new||new!=env!("CARGO_PKG_VERSION")||v.next().is_some()||!(2..=4).contains(&parts.len())||old.len()>20||parts.iter().any(|p|p.is_empty()||!p.bytes().all(|b|b.is_ascii_digit())){return None}
-  let version=CString::new(format!("v{old}  →  v{new}")).ok()?;
+  let version=notice_version(&text)?;
   let draw_api=unsafe{sym::<NoticeRect>(b"drawRect\0").zip(sym::<NoticeText>(b"drawTextFont\0"))}.map(|(r,t)|{
    let font=unsafe{sym::<NoticeFont>(b"createFont\0")}.map(|f|f(b"Segoe UI\0".as_ptr().cast(),700,0)).filter(|n|*n>=0).unwrap_or(2);
    (r,t,font)
@@ -411,7 +426,7 @@ extern "C" fn run(){
  let mut audio=Audio::new(enabled);let mut cal=Cal::new(dir.clone());let mut ui=Ui::new((a.base)(),(a.build)());let mut cx=Context::default();let mut native=NativeHud::new(&ui);let mut bonus_bases:[NativeBonus;3]=std::array::from_fn(|_|NativeBonus::default());
  let optional=[FADED,CINEMA,TIMER].map(|id|(a.exists)(id)!=0);
  unsafe{if let Some(sub)=sym::<extern "C" fn(Module,*const c_char,Event,*mut c_void)->u32>(b"eventSubscribe\0"){sub(MODULE.load(O::Relaxed)as Module,b"menu_opened\0".as_ptr().cast(),opened,std::ptr::null_mut());sub(MODULE.load(O::Relaxed)as Module,b"menu_closed\0".as_ptr().cast(),closed,std::ptr::null_mut());}}
- a.message(if ui.supported(){"GTA VI Better Vitals 2.2.4 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
+ a.message(if ui.supported(){"GTA VI Better Vitals 2.2.5 native HUD test (UI signature verified)."}else{"GTA VI Better Vitals Rust: UI signature mismatch; HUD stays hidden."});
  let start=Instant::now();let mut gauges=[Gauge::default();3];let mut damage=Damage::default();let mut focus_visual=MeterVisual::default();let mut stamina_visual=MeterVisual::default();let mut oxygen_visual=MeterVisual::default();
  let mut armor=Armor::default();let armor_supported=[ARMOR_TOTAL,ARMOR_MAX_ZONE].iter().all(|id|(a.exists)(*id)!=0);
  let adrenaline_supported=[INV_ID,INV_COUNT,STAMINA_DEPLETION,STAMINA_RECHARGE].map(|id|(a.exists)(id)!=0);let mut adrenaline=AdrenalineProbe::default();

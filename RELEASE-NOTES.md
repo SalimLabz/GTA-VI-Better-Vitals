@@ -1,4 +1,4 @@
-# Better Vitals 2.2.4 — Icon antialiasing test
-- Alpha-aware filtering for all 19 HUD icon variants in the VISE canvas renderer, preserving original shapes, colors and flash states.
-- Keeps the 2.2.3 pause/visibility system, HUD layout, animations, oxygen recovery and bonus logic unchanged.
-- The legacy ViceHook rendering fallback is unchanged. In-game verification pending.
+# Better Vitals 2.2.5 — Update notification hotfix
+- Replaces the unsupported Unicode version arrow with an ASCII arrow in both VISE and ViceHook native text notifications, and in the updater-generated fallback image.
+- Retains the 2.2.4 icon antialiasing and the validated 2.2.3 pause/visibility system; no gameplay, gauge or animation changes.
+- In-game verification pending.

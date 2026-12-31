@@ -1,7 +1,7 @@
-name: Build BetterVitals 2.2.4
+name: Build BetterVitals 2.2.5
 on:
   push:
-    branches: [build-bettervitals-224-icon-smoothing-test]
+    branches: [build-bettervitals-225-update-notice-test]
   workflow_dispatch:
 permissions:
   contents: read
@@ -59,7 +59,7 @@ jobs:
           ./tools/Scan-Release.ps1 -Path manual-zip-check
       - uses: actions/upload-artifact@v4
         with:
-          name: GTA-VI-Better-Vitals-2.2.4-Windows
+          name: GTA-VI-Better-Vitals-2.2.5-Windows
           path: delivery/
           if-no-files-found: error
           retention-days: 14
