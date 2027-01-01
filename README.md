@@ -1,6 +1,7 @@
 <div align="center">
 
-# GTA VI Better Vitals
+<img width="960" height="248" alt="image" src="https://github.com/user-attachments/assets/f4cce388-abdf-43d6-9f95-35ca15aeb817" />
+
 
 [![Download latest release](https://img.shields.io/badge/DOWNLOAD-3.0.1-D9B3F5?style=for-the-badge&logo=github&logoColor=252137)](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/download/v3.0.1/GTA-VI-Better-Vitals-3.0.1-Setup.zip)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-91DCC8?style=for-the-badge)](https://github.com/SalimLabz/GTA-VI-Better-Vitals/releases/latest)
